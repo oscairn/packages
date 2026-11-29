@@ -8,7 +8,7 @@ inputs:
     description: The full commit to build; it must have `oscairn-sign file`
     required: true
   targets:
-    description: The tools to build, space-separated (oscairn-sign, oscairn-plugin-check)
+    description: The tools to build, space-separated (oscairn-sign, oscairn-plugin-check, oscairn-plugin-worker)
     default: oscairn-sign
 outputs:
   path:
@@ -65,7 +65,10 @@ runs:
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
         cmake --build build --target $TARGETS
         mkdir -p "$RUNNER_TEMP/oscairn-tools"
-        for target in $TARGETS; do cp "build/core/control/$target" "$RUNNER_TEMP/oscairn-tools/"; done
+        for target in $TARGETS; do
+          # oscairn-plugin-worker, which oscairn-plugin-check --state-from needs beside it, is built in build/core
+          if [ -f "build/core/control/$target" ]; then cp "build/core/control/$target" "$RUNNER_TEMP/oscairn-tools/"; else cp "build/core/$target" "$RUNNER_TEMP/oscairn-tools/"; fi
+        done
 
     - name: Save the tools
       if: steps.cache.outputs.cache-hit != 'true'

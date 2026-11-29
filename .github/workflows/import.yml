@@ -34,6 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
+  OSCAIRN_STATE_COMMIT: "de5598d8b492e0ed306d9c203fff1b9a0f027c42" # a full commit of it that has oscairn-plugin-check --state-from honoring --state and taking a plugin's own version (the state-check job): the head of oscairn/oscairn#378, to be re-pinned to its merge commit
   OSCAIRN_COMMIT: "86dbb154c193996aee1f519bab1155cc4568f3ce" # a full commit of it that has oscairn-plugin-check playing note effects and taking --library FILE --sound ITEM (check.yml's pin is older: it needs only oscairn-sign)
 
 jobs:
@@ -47,6 +48,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.verify.outputs.matrix }}
+      state-matrix: ${{ steps.verify.outputs.state-matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,6 +68,7 @@ jobs:
           if [ "$FIRST" = true ]; then from+=(--first-release); fi
           python3 -I scripts/import-release.py verify "${from[@]}" --out "$RUNNER_TEMP/candidate" --packages .
           echo "matrix=$(cat "$RUNNER_TEMP/candidate/matrix.json")" >> "$GITHUB_OUTPUT"
+          echo "state-matrix=$(cat "$RUNNER_TEMP/candidate/state-matrix.json")" >> "$GITHUB_OUTPUT" # [] unless a plugin claims opensStateFrom
           # A first release has no earlier license to compare with: its license and source are shown plainly.
           if [ -s "$RUNNER_TEMP/candidate/first-release.txt" ]; then
             { echo "### First release of a new package id"; echo '```'; cat "$RUNNER_TEMP/candidate/first-release.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -120,12 +123,71 @@ jobs:
           TOOL: ${{ steps.tools.outputs.dir }}/oscairn-plugin-check
         run: python3 -I scripts/import-release.py plugin-check --candidate "$RUNNER_TEMP/candidate" --platform "$PLATFORM" --plugin-check "$TOOL"
 
+  state-check:
+    # A release whose plugin claims opensStateFrom (oscairn RFC 0043): every version of it this repository
+    # publishes from that one up to the new one, played with oscairn-plugin-check --state-from against the
+    # plugin's own saved test states for that version, on each platform. It fails before anything is signed.
+    # Plugin code runs here, so this job has no key and only a read token; it is skipped without a claim.
+    needs: verify
+    if: needs.verify.outputs.state-matrix != '[]'
+    name: state-check ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.state-matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - id: tools
+        uses: ./.github/actions/oscairn-sign
+        with:
+          repository: ${{ env.OSCAIRN_REPOSITORY }}
+          commit: ${{ env.OSCAIRN_STATE_COMMIT }}
+          targets: oscairn-plugin-check oscairn-plugin-worker
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+
+      - id: source
+        name: Where the plugin's saved states are
+        # The fork and revision the verify step checked (source.url is one of Oscairn's plugin repositories, the tag is that revision).
+        run: |
+          python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1]))["source"]; print("repository=" + p["url"].removeprefix("https://github.com/")); print("revision=" + p["revision"])' "$RUNNER_TEMP/candidate/plan.json" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ steps.source.outputs.revision }}
+          path: source
+          persist-credentials: false
+
+      - name: Play each older version's states
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TOOL: ${{ steps.tools.outputs.dir }}/oscairn-plugin-check
+          OSCAIRN_PLUGIN_WORKER: ${{ steps.tools.outputs.dir }}/oscairn-plugin-worker
+        run: python3 -I scripts/import-release.py state-check --candidate "$RUNNER_TEMP/candidate" --platform "$PLATFORM" --plugin-check "$TOOL" --source "$GITHUB_WORKSPACE/source" --host-commit "$OSCAIRN_STATE_COMMIT" --packages .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-check-${{ matrix.platform }}
+          path: ${{ runner.temp }}/candidate/state-check-${{ matrix.platform }}.json
+          retention-days: 1
+
   candidate:
     # The checked, unsigned candidate, for signing by hand: the builds, the license files, plan.json
-    # and sign.sh.
-    needs: [verify, plugin-check]
-    # plugin-check is skipped only for a library-only release; a plugin release's must have succeeded.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.plugin-check.result == 'success' || needs.plugin-check.result == 'skipped') }}
+    # and sign.sh, and the state checks' results when the release claims opensStateFrom.
+    needs: [verify, plugin-check, state-check]
+    # plugin-check is skipped only for a library-only release, state-check only without a claim; otherwise each must have succeeded.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.plugin-check.result == 'success' || needs.plugin-check.result == 'skipped') && (needs.state-check.result == 'success' || needs.state-check.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -134,6 +196,13 @@ jobs:
         with:
           name: candidate
           path: candidate
+
+      - uses: actions/download-artifact@v4
+        if: needs.state-check.result == 'success'
+        with:
+          pattern: state-check-*
+          path: candidate
+          merge-multiple: true
 
       - uses: actions/upload-artifact@v4
         with:
