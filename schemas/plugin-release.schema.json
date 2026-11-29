@@ -36,6 +36,17 @@
           "kind": {
             "description": "How oscairn-plugin-check plays it: a synth is played notes, an effect a signal, a note effect notes and checked for the notes it sends",
             "enum": ["synth", "effect", "note-effect"]
+          },
+          "opensStateFrom": {
+            "description": "The publisher's claim (oscairn RFC 0043): the oldest version of this plugin whose saved state this release opens, a dotted number of at most four parts, not newer than `version`. import-release.py also refuses a `version` that is not one",
+            "type": "string",
+            "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$"
+          },
+          "soundChanges": {
+            "description": "What may sound different from the versions the claim covers, plain text of at most 1,000 bytes (import-release.py checks the bytes); only with opensStateFrom",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
           }
         }
       }

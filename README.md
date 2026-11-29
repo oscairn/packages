@@ -330,8 +330,28 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    it is not fetched, not in the archive and not in the record's `platforms`, and the run's
    summary, the candidate's `notice.txt` and the pull request say "<platform> build not imported:
    no Oscairn host for that platform yet". A release with no build left to import is refused.
+   A plugin may carry the publisher's claim (oscairn RFC 0043): `opensStateFrom`, the oldest version of
+   it whose saved state this release opens (a dotted number of at most four parts, not newer than
+   the plugin's version), and `soundChanges`, what may sound different (plain text of at most 1,000
+   bytes, only with `opensStateFrom`). verify refuses a malformed claim, so before anything is signed,
+   and `sign.sh` gives them to `oscairn-sign plugin-package` as `--opens-state-from` and `--sound-changes`.
+   **state-check** (only for a release with a claim) plays, on each platform's runner, every version of
+   the plugin this repository publishes from `opensStateFrom` up to the new one (by the plugin's own
+   version, read from each archive's manifest, not the package's) with `oscairn-plugin-check
+   --state-from`, built at `OSCAIRN_COMMIT`, against the plugin's own saved test states for that version:
+   `tests/states/<version>/*.state` in the plugin's repository at `source.revision` (for a package that
+   holds several plugins, `tests/states/<plugin id>/<version>/*.state`). A version with no saved states,
+   or a state that does not open, refuses the import before signing. `record` writes what was checked and
+   the host commit into the record as `stateChecked` (the versions checked, those skipped with the reason,
+   or "nothing to check"). `record` recomputes from `packages/` which published versions fall in the claim's range
+   on each platform and refuses a claim unless each was checked with at least one state, with the pinned host
+   commit. Each state-check artifact goes into a folder of its own and only its one validated result file is
+   copied into the candidate; the **sign** job makes the candidate again from the release before signing and
+   refuses any difference, and builds `oscairn-sign` itself with no cache. **This is a quality check against
+   careless releases, not an assurance against a malicious publisher:** the states and the plugin are the publisher's.
 3. **candidate** keeps the checked, unsigned candidate as the `unsigned-candidate` artifact: the
-   builds, the license files, `plan.json` and `sign.sh`, the commands that sign it.
+   builds, the license files, `plan.json` and `sign.sh`, the commands that sign it, and the state
+   checks' results.
 4. **sign**, only with the `OSCAIRN_PUBLISHER_KEY` secret, signs each build and the archive,
    writes `packages/<id>/<version>.json` and `.olib`, runs the checks Check runs, and opens a
    pull request. Without the key it does nothing, and the release is signed by hand:

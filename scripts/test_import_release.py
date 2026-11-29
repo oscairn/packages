@@ -683,6 +683,7 @@ def main(tool, plugin_check=None):
               "a library of a new id without the flag is refused, naming it: " + result.stderr.strip()[-300:])
         candidate, result = library_verify("--first-release")
         shown = (candidate / "first-release.txt").read_text() if (candidate / "first-release.txt").exists() else ""
+        check((candidate / "state-matrix.json").read_text() == "[]", "a library-only release has an empty state matrix, so no state-check job starts")
         check(result.returncode == 0 and json.loads((candidate / "matrix.json").read_bytes()) == [] and "license: MIT" in shown
               and f"source: https://github.com/oscairn/oscairn {lib_id}-v1.0.0 ({host_revision})" in shown, "with the flag a library verifies, with nothing to play, its license and source shown: " + result.stdout + result.stderr)
         by_hand_lib = temp / "by-hand-library"
@@ -761,6 +762,222 @@ def main(tool, plugin_check=None):
             _, result = library_verify(*extra)
             check(result.returncode == 1 and "removed.json lists it" in result.stderr, f"a removed library id is refused {'with' if extra else 'without'} the flag: " + result.stderr.strip()[-200:])
         (packages / "removed.json").unlink()
+        # The publisher's claim (oscairn RFC 0043): opensStateFrom and soundChanges, from the manifest to `oscairn-sign plugin-package`,
+        # a malformed one refused by verify (so before anything is signed), and the state check that must pass before a claim is recorded.
+        def claiming(opens="0.1.3", changes=None, version="0.1.4", extra=None):
+            def apply(m):
+                plugin = m["plugins"][0]
+                plugin["version"] = version
+                if opens is not None:
+                    plugin["opensStateFrom"] = opens
+                if changes is not None:
+                    plugin["soundChanges"] = changes
+                plugin.update(extra or {})
+            return apply
+
+        wanted_matrix = [{"platform": "macos-arm64", "runner": "macos-15"}]
+        release(change=claiming(changes="Notes no longer stick when a chord is released."))
+        candidate, result = verify()
+        claim_plan = json.loads((candidate / "plan.json").read_bytes()) if result.returncode == 0 else {"plugins": [{}]}
+        check(result.returncode == 0 and claim_plan["plugins"][0].get("opensStateFrom") == "0.1.3"
+              and claim_plan["plugins"][0].get("soundChanges") == "Notes no longer stick when a chord is released.",
+              "a release with a valid claim verifies, the plan carrying it: " + result.stdout + result.stderr)
+        script = (candidate / "sign.sh").read_text() if result.returncode == 0 else ""
+        check("--opens-state-from org.oscairn.arpeggiator 0.1.3" in script and "--sound-changes org.oscairn.arpeggiator 'Notes no longer stick when a chord is released.'" in script,
+              "sign.sh gives oscairn-sign --opens-state-from and --sound-changes: " + script[-400:])
+        check(json.loads((candidate / "state-matrix.json").read_bytes()) == wanted_matrix, "the state check runs on each platform's runner when a plugin claims")
+        release()
+        no_claim, result = verify()
+        check(result.returncode == 0 and (no_claim / "state-matrix.json").read_text() == "[]" and "--opens-state-from" not in (no_claim / "sign.sh").read_text(),
+              "a release with no claim has no state check and no claim in sign.sh: " + result.stderr)
+
+        claims_packages = temp / "packages-claims"
+        shutil.copytree(PREVIOUS, claims_packages / "packages" / PREVIOUS.name, ignore=lambda d, names: [n for n in names if not n.startswith(("0.1.3.", "0.1.4."))])
+        shutil.copytree(packages / "publishers", claims_packages / "publishers")
+        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
+        check(result.returncode == 0, "a claiming release signs: " + result.stdout + result.stderr)
+        with zipfile.ZipFile(candidate / claim_plan["archive"]) as z:
+            signed_plugin = json.loads(z.read("library.json"))["plugins"][0]
+        check(signed_plugin.get("opensStateFrom") == "0.1.3" and signed_plugin.get("soundChanges") == "Notes no longer stick when a chord is released.",
+              "the archive's manifest carries the claim: " + json.dumps(signed_plugin)[:300])
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", claims_packages, "--host-commit", "a" * 40)
+        check(result.returncode == 1 and "state-check-macos-arm64.json is not usable" in result.stderr and not (claims_packages / "packages" / PREVIOUS.name / "0.1.5.json").exists(),
+              "a claim with no passed state check is not recorded: " + result.stdout + result.stderr)
+
+        # The state check, with a stand-in for oscairn-plugin-check that fails on a state whose text starts with FAIL.
+        stand_in = temp / "tools" / "plugin-check"
+        stand_in.parent.mkdir()
+        stand_in.write_text(f"#!{sys.executable}\nimport json, pathlib, sys\n"
+                            "args = sys.argv[1:]\n"
+                            "with open(pathlib.Path(__file__).with_name('calls.log'), 'a') as log:\n    log.write(json.dumps(args) + chr(10))\n"
+                            "sys.exit(1 if open(args[args.index('--state') + 1]).read().startswith('FAIL') else 0)\n")
+        stand_in.chmod(0o755)
+
+        def sources(name, files):
+            root = temp / name
+            for relative, text in files.items():
+                (root / "tests" / "states" / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / "tests" / "states" / relative).write_text(text)
+            root.mkdir(exist_ok=True)
+            return root
+
+        def state_check(source, copy_of=candidate):
+            made_copy = temp / f"state-candidate-{next(cases)}"
+            shutil.copytree(copy_of, made_copy)
+            return made_copy, run(sys.executable, "-I", SCRIPT, "state-check", "--candidate", made_copy, "--platform", "macos-arm64", "--plugin-check", stand_in,
+                                  "--source", source, "--host-commit", "a" * 40, "--packages", claims_packages)
+
+        good = sources("states-good", {"0.1.3/default.state": "ok", "0.1.3/tone.state": "ok"})
+        checked_candidate, result = state_check(good)
+        calls = [json.loads(line) for line in (stand_in.parent / "calls.log").read_text().splitlines()]
+        record_file = json.loads((checked_candidate / "state-check-macos-arm64.json").read_bytes()) if result.returncode == 0 else {}
+        check(result.returncode == 0 and len(calls) == 2 and all(c[1] == "org.oscairn.arpeggiator" and c[2] == "effect" and c[3] == "--state-from" and c[5] == "0.1.3" and c[6] == "--state" and c[-1] == "--sound-changes" for c in calls)
+              and record_file.get("hostCommit") == "a" * 40 and record_file["plugins"][0]["checked"] == [{"version": "0.1.3", "packageVersion": "0.1.3", "states": ["default.state", "tone.state"]}],
+              "the state check plays each saved state of each older version (0.1.3 only: the plugin's own version, and not 0.1.4 itself) with --sound-changes: " + result.stdout + result.stderr + str(calls))
+        recorded_claims = temp / "packages-recorded-claims"
+        shutil.copytree(claims_packages, recorded_claims)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", checked_candidate, "--oscairn-sign", tool, "--packages", recorded_claims, "--host-commit", "a" * 40)
+        kept = json.loads((recorded_claims / "packages" / PREVIOUS.name / "0.1.5.json").read_bytes()) if result.returncode == 0 else {}
+        check(kept.get("stateChecked") == {"hostCommit": "a" * 40, "plugins": {"org.oscairn.arpeggiator": {"opensStateFrom": "0.1.3", "versions": ["0.1.3"], "skipped": [], "platforms": ["macos-arm64"]}}},
+              "with its state check passed, the claim is recorded with what was checked and the host commit: " + result.stdout + result.stderr)
+
+        before = len(calls)
+        failing = sources("states-fail", {"0.1.3/default.state": "ok", "0.1.3/tone.state": "FAIL"})
+        failed_candidate, result = state_check(failing)
+        check(result.returncode == 1 and "does not open the state tone.state saved by 0.1.3 on macos-arm64" in result.stderr and not (failed_candidate / "state-check-macos-arm64.json").exists(),
+              "a claim whose state check fails is refused, with no result recorded: " + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", failed_candidate, "--oscairn-sign", tool, "--packages", temp / "packages-recorded-claims", "--host-commit", "a" * 40)
+        check(result.returncode == 1 and "state-check-macos-arm64.json is not usable" in result.stderr, "and cannot be recorded afterwards, naming the missing result: " + result.stderr)
+        _, result = state_check(sources("states-none", {"0.1.4/default.state": "ok"}))
+        check(result.returncode == 1 and "0.1.3: no saved test states" in result.stderr, "a version with no saved states is refused: " + result.stderr)
+
+        # record recomputes what must have been checked, and the host commit, instead of trusting the file.
+        def record_with(file_change, host="a" * 40):
+            altered = temp / f"state-candidate-{next(cases)}"
+            shutil.copytree(checked_candidate, altered)
+            data = json.loads((altered / "state-check-macos-arm64.json").read_bytes())
+            file_change(data)
+            (altered / "state-check-macos-arm64.json").write_text(json.dumps(data))
+            target = temp / f"packages-recorded-{next(cases)}"
+            shutil.copytree(claims_packages, target)
+            return run(sys.executable, "-I", SCRIPT, "record", "--candidate", altered, "--oscairn-sign", tool, "--packages", target, "--host-commit", host)
+
+        result = record_with(lambda d: None, host="b" * 40)
+        check(result.returncode == 1 and "was run with host commit" in result.stderr, "a state check run with another host commit than the pin is not recorded: " + result.stderr)
+        result = record_with(lambda d: d["plugins"][0].update(checked=[]))
+        check(result.returncode == 1 and "published versions in range" in result.stderr, "a result that leaves out a published version in range is not recorded: " + result.stderr)
+        result = record_with(lambda d: d["plugins"][0]["checked"][0].update(states=[]))
+        check(result.returncode == 1 and "was checked with no state" in result.stderr, "a version checked with no state is not recorded: " + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", checked_candidate, "--oscairn-sign", tool, "--packages", claims_packages)
+        check(result.returncode == 1 and "needs --host-commit" in result.stderr, "a claim cannot be recorded without the pin to compare with: " + result.stderr)
+
+        # The artifacts of the state-check jobs come from jobs that ran the publisher's code: each in a folder of its own, and
+        # only its one known file reaches the candidate. A folder holding a plan.json or a build changes nothing.
+        artifacts = temp / "artifacts"
+        folder = artifacts / "state-check-macos-arm64"
+        folder.mkdir(parents=True)
+        shutil.copy(checked_candidate / "state-check-macos-arm64.json", folder)
+        (folder / "plan.json").write_text('{"evil": true}')
+        (folder / "sign.sh").write_text("echo evil")
+        (folder / "builds").mkdir()
+        (folder / "builds" / "x.clap").write_text("evil")
+        taken = temp / f"collected-{next(cases)}"
+        shutil.copytree(candidate, taken)
+        plan_before = (taken / "plan.json").read_bytes()
+        script_before = (taken / "sign.sh").read_bytes()
+        result = run(sys.executable, "-I", SCRIPT, "collect-state-checks", "--candidate", taken, "--from", artifacts)
+        check(result.returncode == 0 and (taken / "plan.json").read_bytes() == plan_before and (taken / "sign.sh").read_bytes() == script_before
+              and not (taken / "builds" / "x.clap").exists() and (taken / "state-check-macos-arm64.json").is_file(),
+              "collect-state-checks takes only the one known file; a plan.json, sign.sh or build in the artifact is not taken: " + result.stdout + result.stderr)
+        (folder / "state-check-macos-arm64.json").write_text("x" * (2 << 20))
+        result = run(sys.executable, "-I", SCRIPT, "collect-state-checks", "--candidate", taken, "--from", artifacts)
+        check(result.returncode == 1 and "regular file of at most 1 MiB" in result.stderr, "an oversized result is refused: " + result.stderr)
+        (folder / "state-check-macos-arm64.json").unlink()
+        (folder / "state-check-macos-arm64.json").symlink_to(temp / "keys" / "test.key")
+        result = run(sys.executable, "-I", SCRIPT, "collect-state-checks", "--candidate", taken, "--from", artifacts)
+        check(result.returncode == 1 and "regular file" in result.stderr, "a link in place of the result is refused: " + result.stderr)
+        shutil.rmtree(folder)
+        result = run(sys.executable, "-I", SCRIPT, "collect-state-checks", "--candidate", taken, "--from", artifacts)
+        check(result.returncode == 1, "a missing platform's result is refused: " + result.stderr)
+
+        # The sign job's re-derivation: the candidate must be what verify makes of the release again, byte for byte.
+        release(change=claiming(changes="Notes no longer stick when a chord is released."))
+        again, result = verify()
+        same_candidate = temp / f"same-{next(cases)}"
+        shutil.copytree(again, same_candidate)
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
+        check(result.returncode == 0, "a candidate that is what verify makes again is accepted: " + result.stdout + result.stderr)
+        shutil.copy(checked_candidate / "state-check-macos-arm64.json", same_candidate)
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
+        check(result.returncode == 0, "state-check results and out/ are allowed beside it: " + result.stdout + result.stderr)
+        build_file = next((same_candidate / "builds" / "macos-arm64").iterdir())
+        build_file.write_bytes(build_file.read_bytes() + b"x")
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
+        check(result.returncode == 1 and f"builds/macos-arm64/{build_file.name} is not what the release gives" in result.stderr, "a build changed after verify is refused: " + result.stderr)
+        shutil.copy(again / "builds" / "macos-arm64" / build_file.name, build_file)
+        plan_text = json.loads((same_candidate / "plan.json").read_bytes())
+        plan_text["license"] = "GPL-3.0-or-later"
+        (same_candidate / "plan.json").write_text(json.dumps(plan_text))
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
+        check(result.returncode == 1 and "plan.json is not what the release gives" in result.stderr, "a plan.json changed after verify is refused: " + result.stderr)
+        shutil.copy(again / "plan.json", same_candidate / "plan.json")
+        (same_candidate / "extra.sh").write_text("echo evil")
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
+        check(result.returncode == 1 and "extra.sh is only in the candidate" in result.stderr, "a file that verify did not make is refused: " + result.stderr)
+
+        # A package that bundles several plugins: each plugin's own version, not the package's (the Effects package here, whose plugins have versions of their own).
+        spec = importlib.util.spec_from_file_location("import_release", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as scratch:
+            bundle_plan = {"id": "org.oscairn.effects"}
+            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "macos-arm64", Path(scratch))
+        check(found and all(v.startswith("0.2.") for v in found) and "0.2.10" not in found and not any(v.startswith("0.3.") for v in found),
+              "a bundle's plugin is found by its own version (0.2.x), not the package's (0.3.x): " + str(sorted(found)) + str(skipped))
+        with tempfile.TemporaryDirectory() as scratch:
+            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.10"}, "macos-arm64", Path(scratch))
+        check(found == {} and skipped == [], "with nothing older published in the range, there is nothing to check")
+        with tempfile.TemporaryDirectory() as scratch:
+            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "linux-riscv", Path(scratch))
+        check(found == {} and skipped and all(s["reason"] == "no linux-riscv build" for s in skipped), "a version with no build for the platform is listed as skipped, with the reason: " + str(skipped))
+
+        # record: a range whose published versions were all skipped is refused; "nothing to check" only where no version is published in it.
+        def claim_record(opens, platform):
+            held = temp / f"claim-record-{next(cases)}"
+            held.mkdir()
+            (held / f"state-check-{platform}.json").write_text(json.dumps({"format": "oscairn.state-check", "platform": platform, "hostCommit": "a" * 40, "plugins": [
+                {"id": "org.oscairn.arpeggiator", "version": "0.1.4", "opensStateFrom": opens, "checked": []}]}))
+            claim_plan_ = {"id": "org.oscairn.arpeggiator", "plugins": [{"id": "org.oscairn.arpeggiator", "version": "0.1.4", "opensStateFrom": opens}], "builds": [{"platform": platform}]}
+            try:
+                return module.state_checks(held, claim_plan_, claims_packages, "a" * 40), ""
+            except module.Refused as e:
+                return None, str(e)
+        got, why = claim_record("0.1.3", "linux-riscv")
+        check(got is None and "every version in the claim's range was skipped" in why and "no linux-riscv build" in why, "a range whose versions were all skipped is not recorded as nothing to check: " + why)
+        got, why = claim_record("0.1.4", "macos-arm64")
+        check(got is not None and got["plugins"]["org.oscairn.arpeggiator"].get("note") == "nothing to check" and got["plugins"]["org.oscairn.arpeggiator"]["skipped"] == [],
+              "a range with no published version is recorded as nothing to check: " + why)
+
+        # Malformed claims are refused by verify, which writes no plan and no sign.sh: nothing is signed.
+        for case, change, wanted in (
+                ("an opensStateFrom that is not a dotted number", claiming(opens="0.1.x"), "opensStateFrom does not match"),
+                ("an opensStateFrom of five parts", claiming(opens="1.2.3.4.5"), "opensStateFrom does not match"),
+                ("an opensStateFrom newer than the plugin's version", claiming(opens="0.2.0"), "opensStateFrom 0.2.0 is newer than its version 0.1.4"),
+                ("soundChanges without opensStateFrom", claiming(opens=None, changes="Different."), "says soundChanges without opensStateFrom"),
+                ("an empty soundChanges", claiming(changes=""), "soundChanges has a length out of range"),
+                ("a soundChanges of more than 1,000 bytes", claiming(changes="\u00e9" * 501), "soundChanges is empty or over 1000 bytes"),
+                ("a soundChanges with a newline", claiming(changes="One.\nTwo."), "soundChanges has a control, format"),
+                ("a soundChanges with a zero-width space", claiming(changes="One.\u200bTwo."), "soundChanges has a control, format"),
+                ("a soundChanges with a no-break space", claiming(changes="One.\u00a0Two."), "soundChanges has a control, format"),
+                ("a soundChanges with a line separator", claiming(changes="One.\u2028Two."), "soundChanges has a control, format"),
+                ("a soundChanges with a lone surrogate", claiming(changes="One.\ud800Two."), "soundChanges has a control, format"),
+                ("a claim on a plugin version that is not a dotted number", claiming(version="0.1.4-beta"), "needs versions that are dotted numbers"),
+                ("a claim that is not text", claiming(opens=5), "opensStateFrom is not of type string"),
+                ("an unknown claim member", claiming(opens=None, extra={"opensStateFromm": "0.1.3"}), "`opensStateFromm`, which the schema does not allow")):
+            release(change=change)
+            refused, result = verify()
+            check(result.returncode == 1 and wanted in result.stderr and not (refused / "plan.json").exists() and not (refused / "sign.sh").exists(),
+                  f"{case} is refused before anything is signed: " + result.stderr.strip()[-300:])
         server.shutdown()
     finally:
         shutil.rmtree(temp, ignore_errors=True)
