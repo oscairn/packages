@@ -20,7 +20,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "889dbfee532322f8f6e5889f68dd62e7bb0c349e" # a full commit of it that has `oscairn-sign file`, license and source, asset packages, per-plugin versions, package dependencies, the glibc and libstdc++ ceiling, and revocation lists
+  OSCAIRN_COMMIT: "a65b38d1e21a4a883702c489d87c1294ac43264e" # one commit of it on its main (the merge of oscairn/oscairn#378) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
 
 jobs:
   publish:

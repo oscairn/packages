@@ -338,11 +338,17 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    **state-check** (only for a release with a claim) plays, on each platform's runner, every version of
    the plugin this repository publishes from `opensStateFrom` up to the new one (by the plugin's own
    version, read from each archive's manifest, not the package's) with `oscairn-plugin-check
-   --state-from`, built at `OSCAIRN_STATE_COMMIT`, against the plugin's own saved test states for that version:
+   --state-from`, built at `OSCAIRN_COMMIT`, against the plugin's own saved test states for that version:
    `tests/states/<version>/*.state` in the plugin's repository at `source.revision` (for a package that
    holds several plugins, `tests/states/<plugin id>/<version>/*.state`). A version with no saved states,
    or a state that does not open, refuses the import before signing. `record` writes what was checked and
-   the host commit into the record as `stateChecked`, and refuses a claim with no passed state check.
+   the host commit into the record as `stateChecked` (the versions checked, those skipped with the reason,
+   or "nothing to check"). `record` recomputes from `packages/` which published versions fall in the claim's range
+   on each platform and refuses a claim unless each was checked with at least one state, with the pinned host
+   commit. Each state-check artifact goes into a folder of its own and only its one validated result file is
+   copied into the candidate; the **sign** job makes the candidate again from the release before signing and
+   refuses any difference, and builds `oscairn-sign` itself with no cache. **This is a quality check against
+   careless releases, not an assurance against a malicious publisher:** the states and the plugin are the publisher's.
 3. **candidate** keeps the checked, unsigned candidate as the `unsigned-candidate` artifact: the
    builds, the license files, `plan.json` and `sign.sh`, the commands that sign it, and the state
    checks' results.

@@ -38,6 +38,11 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         repository's tests/states/<version>/*.state, at the release's source revision), on that platform's
         build of each. Writes state-check-<platform>.json (which versions, with what host commit),
         which `record` requires and keeps in the record. Any failure refuses the import before signing.
+    import-release.py collect-state-checks --candidate <candidate> --from <artifacts>
+        Takes each platform's state-check-<platform>.json from its own artifact folder into the candidate, after validating
+        it (a regular file, at most 1 MiB, the expected shape); nothing else from those artifacts reaches the candidate.
+    import-release.py compare --candidate <candidate> --rederived <candidate made again by verify>
+        The sign job's check before signing: the candidate's files are byte for byte what verify makes of the release again.
     import-release.py sign --candidate <candidate> --key <key> --oscairn-sign <tool>
         What sign.sh does: signs each build and packs and signs the archive, and signs a copy of the init
         library with `oscairn-sign archive`. Nothing else sees the key.
@@ -62,6 +67,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import unicodedata
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -332,7 +338,7 @@ def dotted_key(version):
 def claim_problems(manifest):
     """What is wrong with the plugins' claims, as oscairn's reader refuses a package for it (core/control/src/package.cpp):
     both versions dotted numbers, the oldest not newer than the plugin's, soundChanges only with opensStateFrom,
-    not empty and at most 1,000 bytes. Control characters are refused too (a note goes on to the command line and the pull request)."""
+    not empty and at most 1,000 bytes. Unicode categories C (control, format, surrogate, private use, unassigned) and Z (separators) other than U+0020 are refused too (a note goes on to the command line and the pull request)."""
     problems = []
     for p in manifest["plugins"]:
         opens, changes = p.get("opensStateFrom"), p.get("soundChanges")
@@ -348,8 +354,8 @@ def claim_problems(manifest):
         if changes is not None:
             if not changes.strip() or len(changes.encode("utf-8", "replace")) > MAX_SOUND_CHANGES:
                 problems.append(f"{p['id']}: soundChanges is empty or over {MAX_SOUND_CHANGES} bytes")
-            if any(ord(c) < 32 or ord(c) == 127 for c in changes):
-                problems.append(f"{p['id']}: soundChanges has a control character")
+            if any(c != " " and unicodedata.category(c)[0] in "CZ" for c in changes):
+                problems.append(f"{p['id']}: soundChanges has a control, format, surrogate, private-use, unassigned or separator character other than a plain space")
     return problems
 
 
@@ -856,6 +862,7 @@ def verify_library(args, base, fork, out, manifest):
     }
     (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     (out / "matrix.json").write_text("[]")
+    (out / "state-matrix.json").write_text("[]")  # a library has no plugin to claim anything
     (out / "notice.txt").write_text("")
     write_sign_sh(out, plan)
     print(f"verified library {package['id']} {package['version']} from {source['url']} {source['tag']} ({source['revision']}): {len(files)} files, nothing to play")
@@ -1028,6 +1035,8 @@ def archive_file(path, record, temp):
             raise Refused(f"{path}: `archive.path` must name a file beside it")
         olib = path.parent / archive["path"]
     else:
+        if not str(archive["url"]).startswith("https://"):
+            raise Refused(f"{path}: `archive.url` is not https://, so it is not read for the version mapping")
         olib = temp / f"{path.parent.name}-{path.stem}.olib"
         download(archive["url"], olib, archive["size"])
     if sha256_file(olib) != archive["sha256"]:
@@ -1078,6 +1087,35 @@ def saved_states(source, plugin_id, version, single):
     return []
 
 
+def claim_range(packages, plan, p, platform, temp):
+    """Each version of plugin `p` this repository publishes from its opensStateFrom up to (not including) the release's own,
+    by the plugin's own version read from each archive's manifest (a package that bundles several plugins has a version
+    of its own, which is not each plugin's): ({version: (package version, archive, build path in it)}, skipped), where skipped
+    lists, with the reason, each version that cannot be checked here (not a plain dotted number, or no build for the platform)."""
+    floor, newest = dotted_key(p["opensStateFrom"]), dotted_key(p["version"])
+    found, skipped = {}, {}
+    for path in sorted((packages / "packages" / plan["id"]).glob("*.json"), key=lambda x: version_key(x.stem)):
+        olib = archive_file(path, json.loads(path.read_bytes()), temp)
+        with zipfile.ZipFile(olib) as z:
+            if z.getinfo("library.json").file_size > MAX_MANIFEST:
+                raise Refused(f"{path}: its archive's manifest is over 1 MiB")
+            held = json.loads(z.read("library.json")).get("plugins", [])
+        for h in held:
+            version = h.get("version", "")
+            if h.get("id") != p["id"] or version in found:
+                continue
+            if not isinstance(version, str) or not DOTTED.fullmatch(version):
+                skipped[str(version)] = "not a plain dotted number"
+            elif floor <= dotted_key(version) < newest:
+                inside = next((b["path"] for b in h.get("builds", []) if b.get("platform") == platform), None)
+                if inside is None:
+                    skipped[version] = f"no {platform} build"
+                else:
+                    skipped.pop(version, None)
+                    found[version] = (path.stem, olib, inside)
+    return found, [{"version": v, "reason": r} for v, r in sorted(skipped.items())]
+
+
 def state_check(args):
     candidate, source, packages = Path(args.candidate).resolve(), Path(args.source), Path(args.packages)
     plan = json.loads((candidate / "plan.json").read_bytes())
@@ -1092,26 +1130,11 @@ def state_check(args):
         for p in plan["plugins"]:
             if "opensStateFrom" not in p:
                 continue
-            floor, newest = dotted_key(p["opensStateFrom"]), dotted_key(p["version"])
-            # Each older version this repository publishes, by the plugin's own version (a package that bundles
-            # several plugins has a version of its own, which is not each plugin's): from the archives' manifests.
-            found = {}
-            for path in sorted((packages / "packages" / plan["id"]).glob("*.json"), key=lambda x: version_key(x.stem)):
-                olib = archive_file(path, json.loads(path.read_bytes()), temp)
-                with zipfile.ZipFile(olib) as z:
-                    if z.getinfo("library.json").file_size > MAX_MANIFEST:
-                        raise Refused(f"{path}: its archive's manifest is over 1 MiB")
-                    held = json.loads(z.read("library.json")).get("plugins", [])
-                for h in held:
-                    version = h.get("version", "")
-                    if h.get("id") == p["id"] and DOTTED.fullmatch(version) and floor <= dotted_key(version) < newest:
-                        inside = next((b["path"] for b in h.get("builds", []) if b.get("platform") == args.platform), None)
-                        found.setdefault(version, (path.stem, olib, inside))
+            found, skipped = claim_range(packages, plan, p, args.platform, temp)
+            for s in skipped:
+                print(f"{p['id']} {s['version']}: not checked here ({s['reason']})")
             checked = []
             for version, (package_version, olib, inside) in sorted(found.items(), key=lambda x: dotted_key(x[0])):
-                if inside is None:
-                    print(f"{p['id']} {version} (package {package_version}) has no {args.platform} build: not checked here")
-                    continue
                 states = saved_states(source, p["id"], version, len(plan["plugins"]) == 1)
                 if not states:
                     where = ("" if len(plan["plugins"]) == 1 else p["id"] + "/") + version
@@ -1128,7 +1151,7 @@ def state_check(args):
                     if run.returncode != 0:
                         problems.append(f"{p['id']} {p['version']} does not open the state {state.name} saved by {version} on {args.platform}")
                 checked.append({"version": version, "packageVersion": package_version, "states": [s.name for s in states]})
-            results.append({"id": p["id"], "version": p["version"], "opensStateFrom": p["opensStateFrom"], "checked": checked})
+            results.append({"id": p["id"], "version": p["version"], "opensStateFrom": p["opensStateFrom"], "checked": checked, "skipped": skipped})
     if problems:
         raise Refused("\n".join(problems))
     (candidate / STATE_CHECK.format(args.platform)).write_text(json.dumps(
@@ -1136,39 +1159,110 @@ def state_check(args):
     print(f"state-check passed on {args.platform}: " + "; ".join(f"{r['id']} {r['version']} against {', '.join(c['version'] for c in r['checked']) or 'nothing older'}" for r in results))
 
 
-def state_checks(candidate, plan):
-    """What `record` keeps for a release that makes the claim: each platform's state-check-<platform>.json must be there
-    and be for these plugins and claims (the workflow's state-check job wrote it), with one host commit. None without a claim."""
+MAX_STATE_CHECK = 1 << 20
+
+
+def read_state_check(path, platform):
+    """One platform's state-check result, from a job that ran the publisher's code, so nothing in it is trusted: a regular file
+    (not a link) of at most 1 MiB, JSON of the expected shape. Raises Refused otherwise."""
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_STATE_CHECK:
+        raise Refused(f"{path} is not a regular file of at most 1 MiB")
+    try:
+        data = json.loads(path.read_bytes())
+    except ValueError:
+        raise Refused(f"{path} is not JSON")
+    if not isinstance(data, dict) or data.get("format") != STATE_CHECK_FORMAT or data.get("platform") != platform \
+            or not isinstance(data.get("hostCommit"), str) or not re.fullmatch(r"[0-9a-f]{40}", data["hostCommit"]) or not isinstance(data.get("plugins"), list):
+        raise Refused(f"{path} is not a state check of {platform}")
+    return data
+
+
+def collect_state_checks(args):
+    """Takes from the state-check jobs' artifacts, each in a folder of its own (<from>/state-check-<platform>/), only the one known
+    file per platform the verified plan has a build for, after validating it, into the candidate. Nothing else of them is read."""
+    candidate, folder = Path(args.candidate).resolve(), Path(args.from_)
+    plan = json.loads((candidate / "plan.json").read_bytes())
+    if not any("opensStateFrom" in p for p in plan["plugins"]):
+        return
+    for b in plan["builds"]:
+        name = STATE_CHECK.format(b["platform"])
+        data = read_state_check(folder / f"state-check-{b['platform']}" / name, b["platform"])
+        (candidate / name).write_text(json.dumps(data, indent=2) + "\n")
+
+
+def state_checks(candidate, plan, packages, host_commit):
+    """What `record` keeps for a release that makes the claim, recomputed here and not taken on trust: for each platform and plugin
+    with a claim, the published versions in its range (claim_range) must each have been checked, with states, and the result must
+    carry the host commit given (the pin). Versions that cannot be checked are listed with the reason. None without a claim.
+    This is a check against careless releases: the states and the plugin are the publisher's."""
     claims = {p["id"]: p for p in plan["plugins"] if "opensStateFrom" in p}
     if not claims:
         return None
-    problems, commits, kept = [], set(), {}
-    for b in plan["builds"]:
-        name = STATE_CHECK.format(b["platform"])
-        try:
-            data = json.loads((candidate / name).read_bytes())
-        except (OSError, ValueError):
-            problems.append(f"{name} is not there: this release claims opensStateFrom, and its state check must pass on every platform before it is recorded")
-            continue
-        if not isinstance(data, dict) or data.get("format") != STATE_CHECK_FORMAT or data.get("platform") != b["platform"] \
-                or not isinstance(data.get("hostCommit"), str) or not re.fullmatch(r"[0-9a-f]{40}", data["hostCommit"]) or not isinstance(data.get("plugins"), list):
-            problems.append(f"{name} is not a state check of {b['platform']}")
-            continue
-        commits.add(data["hostCommit"])
-        seen = {r.get("id"): r for r in data["plugins"] if isinstance(r, dict)}
-        for pid, p in claims.items():
-            r = seen.get(pid)
-            if r is None or r.get("version") != p["version"] or r.get("opensStateFrom") != p["opensStateFrom"] or not isinstance(r.get("checked"), list):
-                problems.append(f"{name} does not check {pid} {p['version']} from {p['opensStateFrom']}")
+    if not host_commit or not re.fullmatch(r"[0-9a-f]{40}", host_commit):
+        raise Refused("this release claims opensStateFrom: record needs --host-commit, the Oscairn commit the state check was built from")
+    problems, kept = [], {}
+    with tempfile.TemporaryDirectory() as temp:
+        for b in plan["builds"]:
+            name = STATE_CHECK.format(b["platform"])
+            try:
+                data = read_state_check(candidate / name, b["platform"])
+            except (Refused, OSError) as e:
+                problems.append(f"{name} is not usable: this release claims opensStateFrom, and its state check must pass on every platform before it is recorded ({e})")
                 continue
-            kept.setdefault(pid, {"opensStateFrom": p["opensStateFrom"], "versions": set(), "platforms": []})
-            kept[pid]["platforms"].append(b["platform"])
-            kept[pid]["versions"].update(str(c.get("version")) for c in r["checked"] if isinstance(c, dict))
-    if len(commits) > 1:
-        problems.append(f"the state checks were run with different host commits: {sorted(commits)}")
+            if data["hostCommit"] != host_commit:
+                problems.append(f"{name} was run with host commit {data['hostCommit']}, not {host_commit}")
+            seen = {r.get("id"): r for r in data["plugins"] if isinstance(r, dict)}
+            for pid, p in claims.items():
+                r = seen.get(pid)
+                if r is None or r.get("version") != p["version"] or r.get("opensStateFrom") != p["opensStateFrom"] or not isinstance(r.get("checked"), list):
+                    problems.append(f"{name} does not check {pid} {p['version']} from {p['opensStateFrom']}")
+                    continue
+                found, skipped = claim_range(packages, plan, p, b["platform"], Path(temp))
+                got = {c.get("version"): c for c in r["checked"] if isinstance(c, dict)}
+                if set(got) != set(found):
+                    problems.append(f"{name} checked {sorted(got)} of {pid}, and the published versions in range on {b['platform']} are {sorted(found)}")
+                for v, c in got.items():
+                    if not isinstance(c.get("states"), list) or not c["states"]:
+                        problems.append(f"{name}: {pid} {v} was checked with no state")
+                entry = kept.setdefault(pid, {"opensStateFrom": p["opensStateFrom"], "versions": set(), "skipped": {}, "platforms": []})
+                entry["platforms"].append(b["platform"])
+                entry["versions"].update(found)
+                for s in skipped:
+                    entry["skipped"].setdefault((s["version"], s["reason"]), None)
     if problems:
         raise Refused("\n".join(problems))
-    return {"hostCommit": commits.pop(), "plugins": {pid: {**v, "versions": sorted(v["versions"], key=dotted_key), "platforms": sorted(v["platforms"])} for pid, v in kept.items()}}
+    plugins = {}
+    for pid, v in kept.items():
+        plugins[pid] = {"opensStateFrom": v["opensStateFrom"], "versions": sorted(v["versions"], key=dotted_key),
+                        "skipped": [{"version": a, "reason": r} for a, r in sorted(v["skipped"])], "platforms": sorted(v["platforms"])}
+        if not plugins[pid]["versions"]:
+            plugins[pid]["note"] = "nothing to check"
+    return {"hostCommit": host_commit, "plugins": plugins}
+
+
+def compare(args):
+    """The candidate against one made again from the same release, as the sign job runs it before signing: the same files, byte for
+    byte (builds, license files, manifest, plan, sign.sh), and nothing else in it but state-check results and out/. Fails closed."""
+    a, b = Path(args.candidate).resolve(), Path(args.rederived).resolve()
+
+    def files(root, other):
+        found = {}
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                raise Refused(f"{relative} is a link")
+            if path.is_file():
+                found[relative] = sha256_file(path)
+        return found
+
+    mine, fresh = files(a, b), files(b, a)
+    allowed = lambda name: name.startswith("out/") or re.fullmatch(r"state-check-[a-z0-9_-]+\.json", name)
+    problems = [f"{n} is only in the candidate" for n in sorted(set(mine) - set(fresh)) if not allowed(n)]
+    problems += [f"{n} is missing from the candidate" for n in sorted(set(fresh) - set(mine))]
+    problems += [f"{n} is not what the release gives" for n in sorted(set(mine) & set(fresh)) if mine[n] != fresh[n]]
+    if problems:
+        raise Refused("the candidate is not what verify makes of this release:\n" + "\n".join(problems))
+    print(f"the candidate is what verify makes of this release again: {len(fresh)} files the same")
 
 
 def init_file_problems(candidate, plan):
@@ -1315,7 +1409,7 @@ def record(args):
         problems += init_record_problems(candidate, plan, init_olib, key, args.oscairn_sign)
     if problems:
         raise Refused("\n".join(problems))
-    checks = state_checks(candidate, plan)  # a claim without its passed state check is not recorded
+    checks = state_checks(candidate, plan, packages, args.host_commit)  # a claim without its passed state check is not recorded
     if init:
         write_init_record(packages, init, init_olib)
     folder = packages / "packages" / plan["id"]
@@ -1358,17 +1452,24 @@ def main():
     k.add_argument("--source", required=True, help="a checkout of the plugin's repository at the release's source revision")
     k.add_argument("--host-commit", required=True, help="the Oscairn commit oscairn-plugin-check was built from")
     k.add_argument("--packages", default=".")
+    g = steps.add_parser("collect-state-checks")
+    g.add_argument("--candidate", required=True)
+    g.add_argument("--from", dest="from_", required=True, help="where the state-check artifacts were downloaded, one folder each")
+    q = steps.add_parser("compare")
+    q.add_argument("--candidate", required=True)
+    q.add_argument("--rederived", required=True, help="the candidate verify makes of the same release again")
     s = steps.add_parser("sign")
     s.add_argument("--candidate", required=True)
     s.add_argument("--key", required=True)
     s.add_argument("--oscairn-sign", required=True)
     r = steps.add_parser("record")
+    r.add_argument("--host-commit", help="the Oscairn commit the state checks were built from (required for a release that claims opensStateFrom)")
     r.add_argument("--candidate", required=True)
     r.add_argument("--oscairn-sign", required=True)
     r.add_argument("--packages", default=".")
     args = ap.parse_args()
     try:
-        {"verify": verify, "plugin-check": plugin_check, "state-check": state_check, "sign": sign, "record": record}[args.step](args)
+        {"verify": verify, "plugin-check": plugin_check, "state-check": state_check, "collect-state-checks": collect_state_checks, "compare": compare, "sign": sign, "record": record}[args.step](args)
     except (Refused, OSError, ValueError, KeyError, subprocess.TimeoutExpired, tarfile.TarError, zipfile.BadZipFile) as e:
         print(f"import-release: {e}", file=sys.stderr)
         sys.exit(1)

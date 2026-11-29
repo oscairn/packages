@@ -7,6 +7,9 @@ inputs:
   commit:
     description: The full commit to build; it must have `oscairn-sign file`
     required: true
+  cache:
+    description: "\"false\" builds the tools here and neither restores nor saves the cache (the sign job: other jobs in a run that run plugin code could have written it)"
+    default: "true"
   targets:
     description: The tools to build, space-separated (oscairn-sign, oscairn-plugin-check, oscairn-plugin-worker)
     default: oscairn-sign
@@ -39,6 +42,7 @@ runs:
     # may change a tool that later runs reuse.
     - name: Restore the tools
       id: cache
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/oscairn-tools
@@ -71,7 +75,7 @@ runs:
         done
 
     - name: Save the tools
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/oscairn-tools
