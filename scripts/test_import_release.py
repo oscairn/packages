@@ -941,6 +941,23 @@ def main(tool, plugin_check=None):
             found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "linux-riscv", Path(scratch))
         check(found == {} and skipped and all(s["reason"] == "no linux-riscv build" for s in skipped), "a version with no build for the platform is listed as skipped, with the reason: " + str(skipped))
 
+        # record: a range whose published versions were all skipped is refused; "nothing to check" only where no version is published in it.
+        def claim_record(opens, platform):
+            held = temp / f"claim-record-{next(cases)}"
+            held.mkdir()
+            (held / f"state-check-{platform}.json").write_text(json.dumps({"format": "oscairn.state-check", "platform": platform, "hostCommit": "a" * 40, "plugins": [
+                {"id": "org.oscairn.arpeggiator", "version": "0.1.4", "opensStateFrom": opens, "checked": []}]}))
+            claim_plan_ = {"id": "org.oscairn.arpeggiator", "plugins": [{"id": "org.oscairn.arpeggiator", "version": "0.1.4", "opensStateFrom": opens}], "builds": [{"platform": platform}]}
+            try:
+                return module.state_checks(held, claim_plan_, claims_packages, "a" * 40), ""
+            except module.Refused as e:
+                return None, str(e)
+        got, why = claim_record("0.1.3", "linux-riscv")
+        check(got is None and "every version in the claim's range was skipped" in why and "no linux-riscv build" in why, "a range whose versions were all skipped is not recorded as nothing to check: " + why)
+        got, why = claim_record("0.1.4", "macos-arm64")
+        check(got is not None and got["plugins"]["org.oscairn.arpeggiator"].get("note") == "nothing to check" and got["plugins"]["org.oscairn.arpeggiator"]["skipped"] == [],
+              "a range with no published version is recorded as nothing to check: " + why)
+
         # Malformed claims are refused by verify, which writes no plan and no sign.sh: nothing is signed.
         for case, change, wanted in (
                 ("an opensStateFrom that is not a dotted number", claiming(opens="0.1.x"), "opensStateFrom does not match"),

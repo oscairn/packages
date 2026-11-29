@@ -73,6 +73,7 @@ jobs:
         with:
           repository: ${{ env.OSCAIRN_REPOSITORY }}
           commit: ${{ env.OSCAIRN_COMMIT }}
+          cache: "false" # built here, never restored: this job holds the index key, and other jobs in a run could have written that cache
 
       - name: Restore fetched archives and their pieces
         uses: actions/cache@v4

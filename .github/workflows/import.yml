@@ -201,6 +201,13 @@ jobs:
           name: candidate
           path: candidate
 
+      - name: A claim needs its state check to have passed
+        # Before anything is signed: a release with a claim whose state-check job did not succeed (skipped, failed) stops here.
+        env:
+          STATE_CHECK: ${{ needs.state-check.result }}
+        run: |
+          python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); sys.exit(0 if sys.argv[2] == "success" or not any("opensStateFrom" in x for x in p["plugins"]) else "this release claims opensStateFrom, and its state check is " + sys.argv[2] + ", not success")' candidate/plan.json "$STATE_CHECK"
+
       # What the state-check jobs uploaded came from jobs that ran the publisher's code: each artifact goes into a folder of its
       # own, outside the candidate, and only its one known file, validated, is copied in. It cannot replace plan.json, sign.sh or a build.
       - uses: actions/download-artifact@v4

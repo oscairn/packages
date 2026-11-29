@@ -1133,6 +1133,8 @@ def state_check(args):
             found, skipped = claim_range(packages, plan, p, args.platform, temp)
             for s in skipped:
                 print(f"{p['id']} {s['version']}: not checked here ({s['reason']})")
+            if skipped and not found:
+                problems.append(f"{p['id']} on {args.platform}: every version in the claim's range was skipped, so nothing was checked")
             checked = []
             for version, (package_version, olib, inside) in sorted(found.items(), key=lambda x: dotted_key(x[0])):
                 states = saved_states(source, p["id"], version, len(plan["plugins"]) == 1)
@@ -1218,6 +1220,8 @@ def state_checks(candidate, plan, packages, host_commit):
                     problems.append(f"{name} does not check {pid} {p['version']} from {p['opensStateFrom']}")
                     continue
                 found, skipped = claim_range(packages, plan, p, b["platform"], Path(temp))
+                if skipped and not found:
+                    problems.append(f"{pid} on {b['platform']}: every version in the claim's range was skipped ({', '.join(s['version'] + ': ' + s['reason'] for s in skipped)}), so nothing was checked")
                 got = {c.get("version"): c for c in r["checked"] if isinstance(c, dict)}
                 if set(got) != set(found):
                     problems.append(f"{name} checked {sorted(got)} of {pid}, and the published versions in range on {b['platform']} are {sorted(found)}")
