@@ -34,7 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "a65b38d1e21a4a883702c489d87c1294ac43264e" # one commit of it on its main (the merge of oscairn/oscairn#378) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
+  OSCAIRN_COMMIT: "dcb19bc91197d5afe3ed2888644f43c2b18dd331" # one commit of it on its main (the merge of oscairn/oscairn#500) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
 
 jobs:
   verify:
