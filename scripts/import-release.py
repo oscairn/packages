@@ -1116,6 +1116,39 @@ def claim_range(packages, plan, p, platform, temp):
     return found, [{"version": v, "reason": r} for v, r in sorted(skipped.items())]
 
 
+def old_init_library(packages, package_id, version):
+    """The init library this repository publishes for `version` of the package (packages/<id>.init/<version>.json and its
+    archive beside it), or None when it publishes none: (archive, the id of its one Sound). The record and the archive
+    are untrusted: the archive is the record's own file beside it, within its size and checksum, and library.json is
+    read in place, no larger than MAX_MANIFEST, its items exactly one Sound."""
+    folder = packages / "packages" / f"{package_id}.init"
+    record = folder / f"{version}.json"
+    if not record.is_file() or record.is_symlink():
+        return None
+    try:
+        archive = json.loads(record.read_bytes())["archive"]
+        name, digest = archive["path"], archive["sha256"]
+        if not (isinstance(name, str) and isinstance(digest, str)) or "/" in name or name.startswith("."):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise Refused(f"{record}: not a repository release record with an archive `path` and `sha256` beside it")
+    olib = folder / name
+    if not olib.is_file() or olib.is_symlink() or olib.stat().st_size > INIT_MAX_BYTES:
+        raise Refused(f"{record}: its archive is missing, a link, or over the {INIT_MAX_BYTES} bytes an init library may be")
+    if sha256_file(olib) != digest:
+        raise Refused(f"{record}: its archive is not the SHA-256 it gives")
+    try:
+        with zipfile.ZipFile(olib) as z:
+            if z.getinfo("library.json").file_size > MAX_MANIFEST:
+                raise Refused(f"{olib}: library.json is over 1 MiB")
+            items = json.loads(z.read("library.json")).get("items")
+    except (zipfile.BadZipFile, KeyError, ValueError, AttributeError, OSError, EOFError, NotImplementedError, RuntimeError) as e:
+        raise Refused(f"{olib}: library.json cannot be read: {e}")
+    if not (isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) and items[0].get("kind") == "sound" and isinstance(items[0].get("id"), str)):
+        raise Refused(f"{olib}: library.json's items are not exactly one Sound")
+    return olib, items[0]["id"]
+
+
 def state_check(args):
     candidate, source, packages = Path(args.candidate).resolve(), Path(args.source), Path(args.packages)
     plan = json.loads((candidate / "plan.json").read_bytes())
@@ -1143,11 +1176,14 @@ def state_check(args):
                     problems.append(f"{p['id']} {version}: no saved test states (tests/states/{where}/*.state in the source at {plan['source']['revision']})")
                     continue
                 old = extract_build(olib, inside, temp / f"{p['id']}-{version}")
+                init = old_init_library(packages, plan["id"], package_version)
                 for state in states:
                     command = [args.plugin_check, str(candidate / build["path"]), p["id"], "synth" if p["kind"] == "synth" else "effect",
                                "--state-from", str(old), version, "--state", str(state)]
                     if "soundChanges" in p:
                         command.append("--sound-changes")
+                    if init:  # the old version's own init Sound gives its saved state the samples it needs
+                        command += ["--library", str(init[0]), "--sound", init[1]]
                     run = subprocess.run(command, capture_output=True, text=True, timeout=PLUGIN_CHECK_SECONDS)
                     print(f"== {p['id']} {version} from {state.name} on {args.platform}\n" + run.stdout + run.stderr)
                     if run.returncode != 0:

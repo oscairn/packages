@@ -821,11 +821,11 @@ def main(tool, plugin_check=None):
             root.mkdir(exist_ok=True)
             return root
 
-        def state_check(source, copy_of=candidate):
+        def state_check(source, copy_of=candidate, packages_dir=None):
             made_copy = temp / f"state-candidate-{next(cases)}"
             shutil.copytree(copy_of, made_copy)
             return made_copy, run(sys.executable, "-I", SCRIPT, "state-check", "--candidate", made_copy, "--platform", "macos-arm64", "--plugin-check", stand_in,
-                                  "--source", source, "--host-commit", "a" * 40, "--packages", claims_packages)
+                                  "--source", source, "--host-commit", "a" * 40, "--packages", packages_dir or claims_packages)
 
         good = sources("states-good", {"0.1.3/default.state": "ok", "0.1.3/tone.state": "ok"})
         checked_candidate, result = state_check(good)
@@ -850,6 +850,37 @@ def main(tool, plugin_check=None):
         check(result.returncode == 1 and "state-check-macos-arm64.json is not usable" in result.stderr, "and cannot be recorded afterwards, naming the missing result: " + result.stderr)
         _, result = state_check(sources("states-none", {"0.1.4/default.state": "ok"}))
         check(result.returncode == 1 and "0.1.3: no saved test states" in result.stderr, "a version with no saved states is refused: " + result.stderr)
+
+        # The old version's own init library, when this repository publishes one, goes to the check as --library and --sound.
+        def with_init(name, sounds=1, sha=None):
+            held = temp / name
+            shutil.copytree(claims_packages, held)
+            folder = held / "packages" / f"{PREVIOUS.name}.init"
+            folder.mkdir()
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as z:
+                z.writestr("library.json", json.dumps({"items": [{"kind": "sound", "id": f"old-sound-{n}", "path": f"Sounds/{n}"} for n in range(sounds)]}))
+            (folder / "0.1.3.olib").write_bytes(buffer.getvalue())
+            (folder / "0.1.3.json").write_text(json.dumps({"archive": {"path": "0.1.3.olib", "sha256": sha or hashlib.sha256(buffer.getvalue()).hexdigest()}}))
+            return held, folder / "0.1.3.olib"
+        held, olib = with_init("packages-init")
+        before = len((stand_in.parent / "calls.log").read_text().splitlines())
+        _, result = state_check(good, packages_dir=held)
+        calls = [json.loads(line) for line in (stand_in.parent / "calls.log").read_text().splitlines()][before:]
+        check(result.returncode == 0 and len(calls) == 2 and all(c[-4:] == ["--library", str(olib), "--sound", "old-sound-0"] for c in calls),
+              "an old version with an init library is checked with --library and --sound for that version: " + result.stdout + result.stderr + str(calls))
+        before = len((stand_in.parent / "calls.log").read_text().splitlines())
+        _, result = state_check(good)
+        calls = [json.loads(line) for line in (stand_in.parent / "calls.log").read_text().splitlines()][before:]
+        check(result.returncode == 0 and len(calls) == 2 and not any("--library" in c or "--sound" in c for c in calls),
+              "an old version with no init library is checked as before: " + result.stdout + result.stderr + str(calls))
+        held, _ = with_init("packages-init-sha", sha="0" * 64)
+        _, result = state_check(good, packages_dir=held)
+        check(result.returncode == 1 and "is not the SHA-256 it gives" in result.stderr, "an init record whose sha256 does not match is refused: " + result.stderr)
+        for count in (0, 2):
+            held, _ = with_init(f"packages-init-{count}", sounds=count)
+            _, result = state_check(good, packages_dir=held)
+            check(result.returncode == 1 and "not exactly one Sound" in result.stderr, f"an init library.json with {count} Sounds is refused: " + result.stderr)
 
         # record recomputes what must have been checked, and the host commit, instead of trusting the file.
         def record_with(file_change, host="a" * 40):
