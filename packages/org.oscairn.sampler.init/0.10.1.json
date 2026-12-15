@@ -1,0 +1,24 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.sampler.init",
+  "release": "0.10.1",
+  "publisher": "org.oscairn",
+  "summary": "The init Sound of Oscairn Sampler 0.10.1",
+  "license": "CC0-1.0",
+  "tags": [
+    "init"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/sampler",
+    "revision": "0ff71edc0fbc1ca8c67d348bce2f6e9abfabc798"
+  },
+  "archive": {
+    "path": "0.10.1.olib",
+    "sha256": "6351c30f0f4b2e54ec2708eb3d67197f3393acdc1f215470149ddea5102ffcb7",
+    "size": 6864
+  },
+  "yanked": null
+}
