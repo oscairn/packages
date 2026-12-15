@@ -34,7 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "dcb19bc91197d5afe3ed2888644f43c2b18dd331" # one commit of it on its main (the merge of oscairn/oscairn#500) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
+  OSCAIRN_COMMIT: "abceb706c15d44cc1955c76b1d40b4ea81091579" # one commit of it on its main (the merge of oscairn/oscairn#688: plugin-check renders offline where a plugin offers clap.render, read-only parameters left out of the comparison) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
 
 jobs:
   verify:
