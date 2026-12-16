@@ -102,6 +102,7 @@ MAX_LICENSE = 16 << 20
 # The init library exception (README.md): what a library published with its plugin may hold.
 INIT_MAX_BYTES = 8 << 20  # the archive, and its entries' sizes added up
 INIT_MAX_ENTRIES = 256
+PART_MAX_ENTRIES = 65536  # an assets or examples part zip (RFC 0050)
 INIT_FOLDERS = ("Sounds", "Samples", "Waveforms", "Types", "Licenses")  # no Plugins/, no Assets/
 MAX_SOUND = 4 << 20
 MAX_BESIDE = 95 * 2**20  # an archive beside its record: GitHub refuses files over 100 MiB
@@ -385,7 +386,17 @@ def previous_license_files(path, record, temp):
     with zipfile.ZipFile(olib) as z:
         if z.getinfo("library.json").file_size > MAX_MANIFEST:
             raise Refused(f"{path}: its archive's manifest is over 1 MiB")
-        files = json.loads(z.read("library.json")).get("files", {})
+        manifest = json.loads(z.read("library.json"))
+        if manifest.get("format") == "oscairn.package":
+            out = {}
+            for part in manifest.get("parts", []):
+                if part.get("kind") == "licenses":
+                    digest = part["listing"]["sha256"]
+                    listing = json.loads(z.read(f"blobs/{digest[:2]}/{digest}"))
+                    for entry in listing.get("files", []):
+                        out[Path(entry["path"]).name] = entry["sha256"]
+            return out
+        files = manifest.get("files", {})
     return {name[len("Licenses/"):]: digest for name, digest in files.items() if name.startswith("Licenses/")}
 
 
@@ -677,6 +688,100 @@ def resolve_tag(url, tag, git_base):
     return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
 
 
+def part_zip_problems(path, kind, dest=None):
+    """What is refused in an `assets` or `examples` part zip (RFC 0050): safe paths only (no
+    traversal, absolute paths, backslashes, drives, control chars or hidden components), no
+    symlinks, no executable bits or executable magic bytes, no encrypted entries, no duplicate or
+    case-colliding entries, within PART_MAX_ENTRIES and MAX_FILE bytes uncompressed, and non-empty.
+    For `examples`, no files under Plugins/. When dest is given and the archive is clean, extracts
+    each checked file's bytes into dest."""
+    problems = []
+    try:
+        z = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as e:
+        return [f"is not a zip archive: {e}"]
+    with z:
+        infos = z.infolist()
+        if len(infos) > PART_MAX_ENTRIES:
+            return [f"has {len(infos)} entries, over the {PART_MAX_ENTRIES} a {kind} part may have"]
+        names = [i.filename for i in infos]
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            problems.append(f"has the entry {name} twice")
+        lowered = {}
+        for n in names:
+            lowered.setdefault(n.lower(), set()).add(n)
+        problems += [f"has entries that differ only in case: {sorted(group)}" for group in lowered.values() if len(group) > 1]
+        total, files = 0, []
+        for info in infos:
+            name = info.filename
+            why = init_entry_name_problem(name)
+            if why:
+                problems.append(f"entry {name!r} {why}")
+                continue
+            mode = info.external_attr >> 16 if info.create_system == 3 else 0
+            if mode & 0o170000 == 0o120000:
+                problems.append(f"entry {name} is a symbolic link")
+                continue
+            if mode & 0o170000 not in (0, 0o100000, 0o040000) or (mode & 0o111 and not name.endswith("/")):
+                problems.append(f"entry {name} is not a plain file (mode {mode:o}): nothing executable goes in a {kind} part")
+                continue
+            if info.flag_bits & 1:
+                problems.append(f"entry {name} is encrypted")
+                continue
+            if name.endswith("/"):
+                continue
+            if kind == "examples" and name.split("/")[0] == "Plugins":
+                problems.append(f"entry {name} is under Plugins/: no plugin builds go in an example library")
+                continue
+            total += info.file_size
+            files.append(info)
+        if total > MAX_FILE:
+            problems.append(f"holds {total} bytes uncompressed, over the {MAX_FILE} a {kind} part may hold")
+        if not files and not problems:
+            problems.append("has no files")
+        if problems:
+            return problems
+        if dest is not None:
+            dest.mkdir(parents=True, exist_ok=True)
+        try:
+            for info in files:
+                name = info.filename
+                target = dest / name if dest is not None else None
+                if target is not None:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                received = 0
+                head = b""
+                with z.open(info) as src:
+                    out_file = open(target, "wb") if target is not None else None
+                    try:
+                        while True:
+                            chunk = src.read(1 << 20)
+                            if not chunk:
+                                break
+                            if len(head) < 4:
+                                head += chunk[:4 - len(head)]
+                            received += len(chunk)
+                            if received > info.file_size:
+                                problems.append(f"entry {name} is larger than the size it declares")
+                                break
+                            if out_file is not None:
+                                out_file.write(chunk)
+                    finally:
+                        if out_file is not None:
+                            out_file.close()
+                if received < info.file_size:
+                    problems.append(f"entry {name} is not the size it declares")
+                elif head.startswith(EXECUTABLE_MAGIC):
+                    problems.append(f"entry {name} is an executable file: nothing executable goes in a {kind} part")
+                elif target is not None:
+                    target.chmod(0o644)
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError) as e:
+            problems.append(f"cannot be read: {e}")
+    if problems and dest is not None:
+        shutil.rmtree(dest, ignore_errors=True)
+    return problems
+
+
 def commands(plan, key, tool):
     """The oscairn-sign commands that sign the candidate, run in it: each build, then the archive."""
     out = []
@@ -691,23 +796,61 @@ def commands(plan, key, tool):
     plugins = ",".join(f"{p['id']}@{p['version']}" for p in plan["plugins"])
     for b in plan["builds"]:
         out.append([tool, "build", key, "clap", plugins, plan["version"], b["platform"], b["path"]])
-    package = [tool, "plugin-package", "--key", key, "--license", plan["license"]]
-    for f in plan["licenseFiles"]:
-        package += ["--license-file", f]
-    package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
-    for d in plan["dependencies"]:
-        package += ["--asset-dependency", d["id"], d["version"]]
-    for d in plan.get("packageDependencies", []):
-        package += ["--package-dependency", d["id"], d["version"]]
-    for p in plan["plugins"]:
-        package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
-    for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
-        if "opensStateFrom" in p:
-            package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
-        if "soundChanges" in p:
-            package += ["--sound-changes", p["id"], p["soundChanges"]]
-    package += [plan["archive"], "clap", plan["id"], plan["version"], plan["name"]]
-    package += [f"{b['platform']}={b['path']}" for b in plan["builds"]]
+    if plan.get("assets") or plan.get("examples") or plan.get("format") == 4:
+        package = [tool, "package", "--key", key, "--id", plan["id"], "--name", plan["name"], "--release", plan["version"],
+                   "--license", plan["license"]]
+        for f in plan["licenseFiles"]:
+            package += ["--license-file", f]
+        package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
+        for d in plan.get("packageDependencies", []):
+            package += ["--package-dependency", d["id"], d["version"]]
+        own_assets = {a["id"] for a in plan.get("assets", [])}
+        seen_asset_deps = set()
+        for d in plan.get("dependencies", []):
+            if d["id"] not in own_assets and (d["id"], d["version"]) not in seen_asset_deps:
+                seen_asset_deps.add((d["id"], d["version"]))
+                package += ["--asset-dependency", d["id"], d["version"]]
+        for p in plan["plugins"]:
+            for d in p.get("assets", []):
+                if d["id"] not in own_assets and (d["id"], d["version"]) not in seen_asset_deps:
+                    seen_asset_deps.add((d["id"], d["version"]))
+                    package += ["--asset-dependency", d["id"], d["version"]]
+        for p in plan["plugins"]:
+            package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
+        for b in plan["builds"]:
+            package += ["--build", f"{b['platform']}={b['path']}"]
+        for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
+            if "opensStateFrom" in p:
+                package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
+            if "soundChanges" in p:
+                package += ["--sound-changes", p["id"], p["soundChanges"]]
+        for a in plan.get("assets", []):
+            package += ["--assets", a["id"], a["version"], a["name"], a["folder"]]
+            if a.get("license") and a["license"] != plan["license"]:
+                package += ["--part-license", f"assets:{a['id']}", a["license"]]
+        for e in plan.get("examples", []):
+            package += ["--library", e["id"], e["version"], e["name"], e["folder"], "--optional"]
+            if e.get("license") and e["license"] != plan["license"]:
+                package += ["--part-license", f"library:{e['id']}", e["license"]]
+        package.append(plan["archive"])
+    else:
+        package = [tool, "plugin-package", "--key", key, "--license", plan["license"]]
+        for f in plan["licenseFiles"]:
+            package += ["--license-file", f]
+        package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
+        for d in plan["dependencies"]:
+            package += ["--asset-dependency", d["id"], d["version"]]
+        for d in plan.get("packageDependencies", []):
+            package += ["--package-dependency", d["id"], d["version"]]
+        for p in plan["plugins"]:
+            package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
+        for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
+            if "opensStateFrom" in p:
+                package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
+            if "soundChanges" in p:
+                package += ["--sound-changes", p["id"], p["soundChanges"]]
+        package += [plan["archive"], "clap", plan["id"], plan["version"], plan["name"]]
+        package += [f"{b['platform']}={b['path']}" for b in plan["builds"]]
     out.append(package)
     if plan.get("initPackage"):
         # The init library: the file plugin-check played, copied and signed whole by the same key.
@@ -883,10 +1026,23 @@ def verify(args):
     if problems:
         raise Refused("the manifest is not valid:\n  " + "\n  ".join(problems))
     package, source = manifest["package"], manifest["source"]
+    assets = manifest.get("assets", [])
+    examples = manifest.get("examples", [])
     for field, values in (("builds' platforms", [b["platform"] for b in manifest["builds"]]), ("builds' files", [b["file"] for b in manifest["builds"]]),
-                          ("plugins' IDs", [p["id"] for p in manifest["plugins"]]), ("license files' names", [f["file"] for f in manifest["licenseFiles"]])):
+                          ("plugins' IDs", [p["id"] for p in manifest["plugins"]]), ("license files' names", [f["file"] for f in manifest["licenseFiles"]]),
+                          ("assets' IDs", [a["id"] for a in assets]), ("examples' IDs", [e["id"] for e in examples])):
         if len(set(values)) != len(values):
             problems.append(f"the {field} are not each different")
+    overlap = {a["id"] for a in assets} & {e["id"] for e in examples}
+    if overlap:
+        problems.append(f"assets and examples share the ID(s) {', '.join(sorted(overlap))}")
+    plugin_asset_ids = {a["id"] for p in manifest["plugins"] for a in p.get("assets", [])}
+    for a in assets:
+        if not a["id"].startswith(package["id"] + ".") and a["id"] not in plugin_asset_ids:
+            problems.append(f"asset part {a['id']} is neither under {package['id']}. nor listed in plugins[].assets")
+    for e in examples:
+        if not e["id"].startswith(package["id"] + "."):
+            problems.append(f"example library {e['id']} is not under {package['id']}.")
     problems += claim_problems(manifest)
     # A build for a platform with no row in PLATFORMS cannot be played and checked here, so it is
     # left out: not fetched, not in the archive, not in the record. The manifest is not signed (each
@@ -914,8 +1070,16 @@ def verify(args):
     problems += package_dependency_problems(packages, package["id"], package_needs, arriving)
     if init and init["library"]["size"] > INIT_MAX_BYTES:
         problems.append(f"init.library.size {init['library']['size']} is over the {INIT_MAX_BYTES} bytes an init library published with its plugin may be")
-    if init and init["library"]["file"] in {MANIFEST, LICENSES, *(b["file"] for b in manifest["builds"])}:
-        problems.append(f"init.library.file {init['library']['file']} is also another file of the release")
+    seen_files = {MANIFEST, LICENSES, *(b["file"] for b in manifest["builds"])}
+    if init:
+        if init["library"]["file"] in seen_files:
+            problems.append(f"init.library.file {init['library']['file']} is also another file of the release")
+        seen_files.add(init["library"]["file"])
+    for kind, parts in (("assets", assets), ("examples", examples)):
+        for part in parts:
+            if part["file"] in seen_files:
+                problems.append(f"{kind} file {part['file']} is also another file of the release")
+            seen_files.add(part["file"])
     if problems:
         raise Refused("\n".join(problems))
     commit = resolve_tag(source["url"], source["tag"], args.git_base)
@@ -954,6 +1118,18 @@ def verify(args):
             else:
                 if held not in [n["id"] for n in package_needs]:
                     problems.append(f"the init library is {held}, which the manifest's dependencies.packages does not name: the package must need its init library")
+    for kind, parts in (("assets", assets), ("examples", examples)):
+        if not parts:
+            continue
+        with tempfile.TemporaryDirectory() as ztemp:
+            for part in parts:
+                zip_path = Path(ztemp) / part["file"]
+                download(base + part["file"], zip_path, part["size"])
+                if zip_path.stat().st_size != part["size"] or sha256_file(zip_path) != part["sha256"]:
+                    problems.append(f"{part['file']} ({kind[:-1]} part {part['id']}) is not the size and SHA-256 the manifest gives")
+                    continue
+                found = part_zip_problems(zip_path, kind, dest=out / kind / part["id"])
+                problems += [f"{part['file']} ({kind[:-1]} part {part['id']}) {p}" for p in found]
     fetch_licenses(base, out, manifest, problems)
 
     # The license, against the package's last release.
@@ -962,6 +1138,9 @@ def verify(args):
         path, previous = None, {"publisher": OWN_PUBLISHER, "tags": [], "channel": "stable"}
     else:
         path, previous = previous_release(packages, package["id"])
+    for a in assets:
+        if not a["id"].startswith(previous["publisher"] + "."):
+            problems.append(f"asset part {a['id']} is not under its publisher's ID {previous['publisher']}")
     init_plan = None
     if init and init_path is not None and init_path.exists() and init_path.stat().st_size == init["library"]["size"] \
             and sha256_file(init_path) == init["library"]["sha256"]:
@@ -981,6 +1160,10 @@ def verify(args):
         "source": {"url": source["url"], "revision": source["revision"]}, "tag": source["tag"],
         "dependencies": manifest.get("dependencies", {}).get("assets", []),
         "packageDependencies": package_needs,
+        **({"assets": [{"id": a["id"], "version": a["version"], "name": a.get("name") or a["id"], "folder": f"assets/{a['id']}",
+                        **({"license": a["license"]} if "license" in a else {})} for a in assets]} if assets else {}),
+        **({"examples": [{"id": e["id"], "version": e["version"], "name": e.get("name") or e["id"], "folder": f"examples/{e['id']}",
+                          **({"license": e["license"]} if "license" in e else {})} for e in examples]} if examples else {}),
         **({"init": {"library": f"init/{init['library']['file']}", "sound": init["sound"]}} if init else {}),
         **({"initPackage": init_plan} if init_plan else {}),
         "plugins": manifest["plugins"],
@@ -1452,13 +1635,18 @@ def record(args):
     checks = state_checks(candidate, plan, packages, args.host_commit)  # a claim without its passed state check is not recorded
     if init:
         write_init_record(packages, init, init_olib)
+    with zipfile.ZipFile(olib) as z:
+        format4 = json.loads(z.read("library.json")).get("format") == "oscairn.package"
     folder = packages / "packages" / plan["id"]
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(olib, folder / f"{plan['version']}.olib")
     r = {"format": "oscairn.repository-release", "version": 1, "id": plan["id"], "release": plan["version"], "publisher": plan["publisher"],
          "summary": plan["summary"], "license": plan["license"], "tags": plan["tags"], "channel": plan["channel"],
          "platforms": sorted(b["platform"] for b in plan["builds"]), "source": plan["source"]}
-    if plan["dependencies"] or plan["packageDependencies"]:
+    if format4:
+        if plan["packageDependencies"]:
+            r["dependencies"] = {"packages": plan["packageDependencies"]}
+    elif plan["dependencies"] or plan["packageDependencies"]:
         r["dependencies"] = {"assets": plan["dependencies"], **({"packages": plan["packageDependencies"]} if plan["packageDependencies"] else {})}
     r["archive"] = {"path": f"{plan['version']}.olib", "sha256": sha256_file(olib), "size": size}
     if checks:

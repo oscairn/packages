@@ -47,6 +47,20 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1000
+          },
+          "assets": {
+            "description": "Asset libraries this plugin needs, each at that version or later (oscairn RFC 0050)",
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": ["id", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$", "maxLength": 128 },
+                "version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" }
+              }
+            }
           }
         }
       }
@@ -122,6 +136,44 @@
               "version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" }
             }
           }
+        }
+      }
+    },
+    "assets": {
+      "description": "Asset libraries shipped as zip archives of each library's tree, packed as required `assets` parts of the package (oscairn RFC 0050)",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["id", "version", "file", "sha256", "size"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$", "maxLength": 128 },
+          "version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "license": { "type": "string", "pattern": "^[A-Za-z0-9.+() -]{1,256}$" },
+          "file": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 1, "maximum": 1992294400 }
+        }
+      }
+    },
+    "examples": {
+      "description": "Optional example libraries shipped as zip archives of each library's tree, packed as optional `library` parts of the package (oscairn RFC 0050)",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["id", "version", "file", "sha256", "size"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$", "maxLength": 128 },
+          "version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "license": { "type": "string", "pattern": "^[A-Za-z0-9.+() -]{1,256}$" },
+          "file": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 1, "maximum": 1992294400 }
         }
       }
     },

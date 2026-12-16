@@ -11,12 +11,15 @@ inputs:
     description: "\"false\" builds the tools here and neither restores nor saves the cache (the sign job: other jobs in a run that run plugin code could have written it)"
     default: "true"
   targets:
-    description: The tools to build, space-separated (oscairn-sign, oscairn-plugin-check, oscairn-plugin-worker)
+    description: The tools to build, space-separated (oscairn-sign, oscairn_package_sign, oscairn-plugin-check, oscairn-plugin-worker)
     default: oscairn-sign
 outputs:
   path:
     description: The built oscairn-sign
     value: ${{ runner.temp }}/oscairn-tools/oscairn-sign
+  v4-path:
+    description: The built Rust oscairn-sign for package format 4 (when oscairn_package_sign is in targets)
+    value: ${{ runner.temp }}/oscairn-tools/oscairn-sign-v4
   dir:
     description: The folder holding every tool built
     value: ${{ runner.temp }}/oscairn-tools
@@ -33,7 +36,7 @@ runs:
           echo "::error::OSCAIRN_COMMIT is not set to a full commit of Oscairn (see README.md, Setting up)"
           exit 1
         fi
-        if ! [[ "$TARGETS" =~ ^[a-z-]+( [a-z-]+)*$ ]]; then
+        if ! [[ "$TARGETS" =~ ^[a-z0-9_-]+( [a-z0-9_-]+)*$ ]]; then
           echo "::error::targets is not a list of tool names"
           exit 1
         fi
@@ -70,8 +73,15 @@ runs:
         cmake --build build --target $TARGETS
         mkdir -p "$RUNNER_TEMP/oscairn-tools"
         for target in $TARGETS; do
+          # oscairn_package_sign is the Rust oscairn-sign for package format 4 (RFC 0050);
           # oscairn-plugin-worker, which oscairn-plugin-check --state-from needs beside it, is built in build/core
-          if [ -f "build/core/control/$target" ]; then cp "build/core/control/$target" "$RUNNER_TEMP/oscairn-tools/"; else cp "build/core/$target" "$RUNNER_TEMP/oscairn-tools/"; fi
+          if [ "$target" = "oscairn_package_sign" ]; then
+            cp "build/package-cargo/release/oscairn-sign" "$RUNNER_TEMP/oscairn-tools/oscairn-sign-v4"
+          elif [ -f "build/core/control/$target" ]; then
+            cp "build/core/control/$target" "$RUNNER_TEMP/oscairn-tools/"
+          else
+            cp "build/core/$target" "$RUNNER_TEMP/oscairn-tools/"
+          fi
         done
 
     - name: Save the tools
