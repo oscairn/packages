@@ -1,0 +1,97 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.effects",
+  "release": "0.3.9",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's effects (Reverb with Hall A, Hall B, Stage A and Hall C, EQ, Delay, Dynamics, Tremolo & Rotary, Chorus, Amp Chain) built on sst-effects.",
+  "license": "GPL-3.0-or-later AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/sst-effects",
+    "revision": "65c0f58a3f1dedbeca8ce3ebff20d5c99628a24b"
+  },
+  "archive": {
+    "path": "0.3.9.olib",
+    "sha256": "75f73c027d66ab1115d577f958f46c19197dba51f0f183b60a3c8209d63a6393",
+    "size": 7249160
+  },
+  "stateChecked": {
+    "hostCommit": "e17b016aa6d60b54f7e17faa83cf771f50893988",
+    "plugins": {
+      "org.oscairn.effects.eq": {
+        "opensStateFrom": "0.1.9",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.effects.delay": {
+        "opensStateFrom": "0.2.7",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.effects.dynamics": {
+        "opensStateFrom": "0.3.1",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.effects.tremolo-rotary": {
+        "opensStateFrom": "0.2.7",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.effects.chorus": {
+        "opensStateFrom": "0.2.4",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.effects.amp-chain": {
+        "opensStateFrom": "0.2.2",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      }
+    }
+  },
+  "yanked": null
+}
