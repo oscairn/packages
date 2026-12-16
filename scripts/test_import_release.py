@@ -1009,6 +1009,156 @@ def main(tool, plugin_check=None):
             refused, result = verify()
             check(result.returncode == 1 and wanted in result.stderr and not (refused / "plan.json").exists() and not (refused / "sign.sh").exists(),
                   f"{case} is refused before anything is signed: " + result.stderr.strip()[-300:])
+        # Format 4 multi-part packages (RFC 0050): assets, examples, plugins[].assets, safe zip
+        # checks, and oscairn-sign package command assembly.
+        def zip_bytes(entries, symlink=None, executable=None, duplicate=None, encrypted=None):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for n, d in entries.items():
+                    info = zipfile.ZipInfo(n)
+                    info.create_system = 3
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o100755 if n == executable else 0o120777 if n == symlink else 0o100644) << 16
+                    if n == encrypted:
+                        info.flag_bits |= 1
+                    z.writestr(info, d)
+                    if n == duplicate:
+                        z.writestr(info, d)
+            return buf.getvalue()
+
+        asset_zip = zip_bytes({"Voicings/b3.json": b'{"drawbars":"888000000"}\n'})
+        example_zip = zip_bytes({"Performances/Demo/performance.json": json.dumps({"format": "oscairn.performance", "info": {"id": "demo", "name": "Demo"}}).encode()})
+
+        def with_parts(assets_list=None, examples_list=None, plugin_assets=None, extra_files=None):
+            def apply(m):
+                for fname, fdata in (extra_files or {}).items():
+                    (served / fname).write_bytes(fdata)
+                if assets_list is not None:
+                    m["assets"] = assets_list
+                if examples_list is not None:
+                    m["examples"] = examples_list
+                if plugin_assets is not None:
+                    m["plugins"][0]["assets"] = plugin_assets
+            return apply
+
+        good_assets = [{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0", "name": "Arp Phrases",
+                        "file": "phrases-1.0.0.zip", "sha256": hashlib.sha256(asset_zip).hexdigest(), "size": len(asset_zip)}]
+        good_examples = [{"id": "org.oscairn.arpeggiator.examples", "version": "1.0.0", "name": "Arp Examples", "license": "CC0-1.0",
+                          "file": "examples-1.0.0.zip", "sha256": hashlib.sha256(example_zip).hexdigest(), "size": len(example_zip)}]
+        release(change=with_parts(
+            assets_list=good_assets,
+            examples_list=good_examples,
+            plugin_assets=[{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0"}, {"id": "org.oscairn.shared.waves", "version": "2.0.0"}],
+            extra_files={"phrases-1.0.0.zip": asset_zip, "examples-1.0.0.zip": example_zip},
+        ))
+        candidate, result = verify()
+        p4_plan = json.loads((candidate / "plan.json").read_bytes()) if result.returncode == 0 else {}
+        check(result.returncode == 0
+              and (candidate / "assets" / "org.oscairn.arpeggiator.phrases" / "Voicings" / "b3.json").read_bytes() == b'{"drawbars":"888000000"}\n'
+              and (candidate / "examples" / "org.oscairn.arpeggiator.examples" / "Performances" / "Demo" / "performance.json").is_file()
+              and p4_plan.get("assets") == [{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0", "name": "Arp Phrases", "folder": "assets/org.oscairn.arpeggiator.phrases"}]
+              and p4_plan.get("examples") == [{"id": "org.oscairn.arpeggiator.examples", "version": "1.0.0", "name": "Arp Examples", "folder": "examples/org.oscairn.arpeggiator.examples", "license": "CC0-1.0"}],
+              "a release with assets, examples and plugins[].assets verifies and extracts both parts: " + result.stdout + result.stderr)
+        cmds = module.commands(p4_plan, "/k", "/sign") if result.returncode == 0 else []
+        pkg_cmd = cmds[-1] if cmds else []
+        check(pkg_cmd[:10] == ["/sign", "package", "--key", "/k", "--id", "org.oscairn.arpeggiator", "--name", "Oscairn Arpeggiator", "--release", "0.1.5"]
+              and "--assets" in pkg_cmd and pkg_cmd[pkg_cmd.index("--assets"):pkg_cmd.index("--assets") + 5] == ["--assets", "org.oscairn.arpeggiator.phrases", "1.0.0", "Arp Phrases", "assets/org.oscairn.arpeggiator.phrases"]
+              and "--library" in pkg_cmd and pkg_cmd[pkg_cmd.index("--library"):pkg_cmd.index("--library") + 6] == ["--library", "org.oscairn.arpeggiator.examples", "1.0.0", "Arp Examples", "examples/org.oscairn.arpeggiator.examples", "--optional"]
+              and "--part-license" in pkg_cmd and pkg_cmd[pkg_cmd.index("--part-license"):pkg_cmd.index("--part-license") + 3] == ["--part-license", "library:org.oscairn.arpeggiator.examples", "CC0-1.0"]
+              and "--asset-dependency" in pkg_cmd and pkg_cmd[pkg_cmd.index("--asset-dependency"):pkg_cmd.index("--asset-dependency") + 3] == ["--asset-dependency", "org.oscairn.shared.waves", "2.0.0"]
+              and pkg_cmd.count("--asset-dependency") == 1  # own assets part is not duplicated as --asset-dependency
+              and pkg_cmd[-1] == p4_plan["archive"],
+              "oscairn-sign package command has exact RFC 0050 flags: " + json.dumps(pkg_cmd))
+        script4 = (candidate / "sign.sh").read_text() if result.returncode == 0 else ""
+        check('"$sign" package --key "$key"' in script4 and "--assets org.oscairn.arpeggiator.phrases 1.0.0 'Arp Phrases' assets/org.oscairn.arpeggiator.phrases" in script4
+              and "--library org.oscairn.arpeggiator.examples 1.0.0 'Arp Examples' examples/org.oscairn.arpeggiator.examples --optional" in script4,
+              "sign.sh invokes oscairn-sign package with --assets and --library --optional")
+
+        # Asset part matching plugins[].assets (under publisher) is accepted even when not under <package id>., and name is optional.
+        shared_asset = [{"id": "org.oscairn.shared-voicings", "version": "1.0.0",
+                         "file": "shared-1.0.0.zip", "sha256": hashlib.sha256(asset_zip).hexdigest(), "size": len(asset_zip)}]
+        release(change=with_parts(assets_list=shared_asset, plugin_assets=[{"id": "org.oscairn.shared-voicings", "version": "1.0.0"}],
+                                  extra_files={"shared-1.0.0.zip": asset_zip}))
+        shared_cand, result = verify()
+        check(result.returncode == 0 and json.loads((shared_cand / "plan.json").read_bytes())["assets"][0]["name"] == "org.oscairn.shared-voicings",
+              "an asset part matching plugins[].assets under the publisher verifies, defaulting name to id: " + result.stderr)
+
+        # Optional end-to-end format 4 sign + record + build-index.py --check when Rust oscairn-sign is provided.
+        import os as _os
+        v4_tool = _os.environ.get("OSCAIRN_SIGN_V4")
+        if v4_tool:
+            release(change=with_parts(
+                assets_list=good_assets, examples_list=good_examples,
+                plugin_assets=[{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0"}],
+                extra_files={"phrases-1.0.0.zip": asset_zip, "examples-1.0.0.zip": example_zip},
+            ))
+            v4_cand, result = verify()
+            check(result.returncode == 0, "format 4 candidate verifies for e2e sign: " + result.stderr)
+            result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", v4_cand, "--key", temp / "keys" / "test.key", "--oscairn-sign", v4_tool)
+            check(result.returncode == 0, "format 4 signs with Rust oscairn-sign package: " + result.stdout + result.stderr)
+            v4_pkgs = temp / "packages-v4"
+            shutil.copytree(packages, v4_pkgs)
+            result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", v4_cand, "--oscairn-sign", v4_tool, "--packages", v4_pkgs)
+            check(result.returncode == 0, "format 4 records: " + result.stdout + result.stderr)
+            v4_checked = temp / "checked-v4"
+            (v4_checked / "packages" / "org.oscairn.arpeggiator").mkdir(parents=True)
+            shutil.copytree(packages / "publishers", v4_checked / "publishers")
+            shutil.copy(REPO / "repository-config.json", v4_checked)
+            shutil.copy(REPO / "revoked.json", v4_checked)
+            for f in ("0.1.5.json", "0.1.5.olib"):
+                shutil.copy(v4_pkgs / "packages" / "org.oscairn.arpeggiator" / f, v4_checked / "packages" / "org.oscairn.arpeggiator")
+            result = run(sys.executable, "-I", HERE / "build-index.py", "--check", "--oscairn-sign", v4_tool, "--repo", v4_checked,
+                         "--cache", temp / "cache-v4", "--out", temp / "site-v4", "--serial", "0")
+            check(result.returncode == 0, "build-index.py --check passes the format 4 multi-part release: " + result.stdout + result.stderr)
+
+        # Format 4 refusals: wrong hash/size, bad IDs, hostile zips, schema violations.
+        def refused4(case, wanted, **kwargs):
+            release(change=with_parts(**kwargs))
+            cand, res = verify()
+            check(res.returncode == 1 and wanted in res.stderr and not (cand / "plan.json").exists(),
+                  f"format 4: {case} is refused: " + res.stderr.strip()[-300:])
+
+        refused4("wrong asset sha256", "not the size and SHA-256",
+                 assets_list=[dict(good_assets[0], sha256="0" * 64)], extra_files={"phrases-1.0.0.zip": asset_zip})
+        refused4("wrong asset size", "not the size and SHA-256",
+                 assets_list=[dict(good_assets[0], size=len(asset_zip) + 1)], extra_files={"phrases-1.0.0.zip": asset_zip})
+        refused4("asset id not under package id or plugins[].assets", "neither under org.oscairn.arpeggiator. nor listed in plugins[].assets",
+                 assets_list=[dict(good_assets[0], id="org.oscairn.other.phrases")], extra_files={"phrases-1.0.0.zip": asset_zip})
+        refused4("asset id under another publisher", "not under its publisher's ID org.oscairn",
+                 assets_list=[dict(good_assets[0], id="com.other.voicings")], plugin_assets=[{"id": "com.other.voicings", "version": "1.0.0"}],
+                 extra_files={"phrases-1.0.0.zip": asset_zip})
+        refused4("example id not under package id", "is not under org.oscairn.arpeggiator.",
+                 examples_list=[dict(good_examples[0], id="org.oscairn.other.examples")], extra_files={"examples-1.0.0.zip": example_zip})
+        refused4("assets and examples share an ID", "share the ID(s)",
+                 assets_list=good_assets, examples_list=[dict(good_examples[0], id=good_assets[0]["id"])],
+                 extra_files={"phrases-1.0.0.zip": asset_zip, "examples-1.0.0.zip": example_zip})
+        refused4("asset file collides with manifest", "is also another file of the release",
+                 assets_list=[dict(good_assets[0], file="oscairn-release.json")], extra_files={"phrases-1.0.0.zip": asset_zip})
+        for case, bad_zip, wanted in (
+                ("path traversal in asset zip", zip_bytes({"Voicings/../../evil": b"x"}), "climbs out"),
+                ("absolute path in asset zip", zip_bytes({"/etc/passwd": b"x"}), "is absolute"),
+                ("backslash in asset zip", zip_bytes({"Voicings\\evil": b"x"}), "uses a backslash"),
+                ("hidden file in asset zip", zip_bytes({"Voicings/.hidden": b"x"}), "is hidden"),
+                ("symlink in asset zip", zip_bytes({"Voicings/link": b"/etc/passwd"}, symlink="Voicings/link"), "is a symbolic link"),
+                ("executable bit in asset zip", zip_bytes({"Voicings/run": b"text"}, executable="Voicings/run"), "nothing executable"),
+                ("ELF executable in asset zip", zip_bytes({"Voicings/bin": b"\x7fELF" + bytes(32)}), "is an executable file"),
+                ("script shebang in asset zip", zip_bytes({"Voicings/run.sh": b"#!/bin/sh\n"}), "is an executable file"),
+                ("duplicate entry in asset zip", zip_bytes({"Voicings/a.json": b"x"}, duplicate="Voicings/a.json"), "twice"),
+                ("case collision in asset zip", zip_bytes({"Voicings/A.json": b"1", "Voicings/a.json": b"2"}), "differ only in case"),
+                ("empty asset zip", zip_bytes({}), "has no files"),
+                ("corrupt asset zip", b"not a zip", "is not a zip archive")):
+            refused4(case, wanted,
+                     assets_list=[dict(good_assets[0], sha256=hashlib.sha256(bad_zip).hexdigest(), size=len(bad_zip))],
+                     extra_files={"phrases-1.0.0.zip": bad_zip})
+        plugins_in_ex = zip_bytes({"Plugins/clap/x.clap": b"x"})
+        refused4("Plugins/ in example zip", "no plugin builds go in an example library",
+                 examples_list=[dict(good_examples[0], sha256=hashlib.sha256(plugins_in_ex).hexdigest(), size=len(plugins_in_ex))],
+                 extra_files={"examples-1.0.0.zip": plugins_in_ex})
+        refused4("unknown key in assets item", "the manifest is not valid",
+                 assets_list=[dict(good_assets[0], extra=1)], extra_files={"phrases-1.0.0.zip": asset_zip})
+        refused4("unknown key in plugins[].assets", "the manifest is not valid",
+                 plugin_assets=[{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0", "extra": 1}])
+
         server.shutdown()
     finally:
         shutil.rmtree(temp, ignore_errors=True)
