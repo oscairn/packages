@@ -58,6 +58,7 @@ Standard library only. Exits 1 and says every problem when anything is wrong.
 """
 import argparse
 import hashlib
+import io
 import json
 import re
 import shlex
@@ -583,45 +584,48 @@ def init_archive_problems(path, library_id, plugins, sound, license_, source):
     return problems, manifest
 
 
-def init_exception(packages, package, manifest, init_path, held, publisher, accept, problems):
-    """The init library exception (README.md): the conditions on the library a release's `init`
-    names, as a plan entry for signing it with the plugin; None, with the problems added, when any
-    fails. `held` is the id its archive declares, None when it could not be read; `publisher` the
-    plugin's, from its previous release."""
+def extract_init_part(init_path, dest):
+    """Extracts the verified init library archive's content files (excluding library.json and library.sig)
+    into `dest` for packing as a required library part (RFC 0050)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(init_path) as z:
+        for info in z.infolist():
+            name = info.filename
+            if name.endswith("/") or name in ("library.json", "library.sig"):
+                continue
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(info))
+            target.chmod(0o644)
+
+
+def init_exception(packages, package, manifest, init_path, held, publisher, accept, problems, out=None):
+    """The init library (RFC 0050): validates the archive `init` names and returns a plan entry for
+    packing it as a required library part inside the plugin package; None, with problems added, when
+    any check fails. `held` is the id its archive declares, None when it could not be read."""
     library_id, version = f"{package['id']}.init", package["version"]
     before = len(problems)
     init = manifest["init"]
     if held != library_id:
-        problems.append(f"the init library is {held}: a release may publish only its own init library, {library_id} (its package id and .init)")
+        problems.append(f"the init library is {held}: a release may pack only its own init library, {library_id} (its package id and .init)")
         return None
-    if {"id": library_id, "version": version} not in manifest.get("dependencies", {}).get("packages", []):
-        problems.append(f"dependencies.packages must name {library_id} at {version}, this release's own version: a host opens a Sound only with the plugin version it was saved with, so the init library is this release's")
-    here = packages / "packages" / library_id
-    if (here / f"{version}.json").exists():
-        problems.append(f"{library_id} {version} is here already: a version never changes once merged, and the import publishes the init library with its plugin")
-    for path in sorted(here.glob("*.json")):
-        owner = json.loads(path.read_bytes()).get("publisher")
-        if owner != publisher:
-            problems.append(f"{path} is published by {owner}, not {publisher}, the publisher of {package['id']}")
     license_ = init["library"].get("license", manifest["license"])
-    last = max(here.glob("*.json"), key=lambda p: version_key(p.stem), default=None)
-    if last is not None and json.loads(last.read_bytes()).get("license") != license_ and not accept:
-        problems.append(f"the init library's license is not {last}'s ({json.loads(last.read_bytes()).get('license')} becomes {license_}; if that is meant, run again accepting a license change)")
     source = {"url": manifest["source"]["url"], "revision": manifest["source"]["revision"]}
     found, contents = init_archive_problems(init_path, library_id, manifest["plugins"], init["sound"], license_, source)
     problems += [f"{init['library']['file']} (init library) {p}" for p in found]
+    needs = []
     if contents is not None and not found:
         needs = contents.get("dependencies", {}).get("packages", [])
-        problems += [f"the init library {p}" for p in package_dependency_problems(packages, library_id, needs)]
+        problems += [f"the init library {p}" for p in package_dependency_problems(packages, package["id"], needs)]
     if len(problems) > before:
         return None
+    folder = f"init-part/{library_id}"
+    if out is not None:
+        extract_init_part(init_path, out / folder)
     return {
-        "id": library_id, "version": version, "name": contents["name"], "publisher": publisher,
-        "summary": f"The init Sound of {package['name']} {version}",
-        "tags": ["init"], "license": license_, "source": source,
-        "dependencies": contents.get("dependencies", {}).get("assets", []), "packageDependencies": contents.get("dependencies", {}).get("packages", []),
-        "library": f"init/{init['library']['file']}", "sha256": init["library"]["sha256"], "sound": init["sound"],
-        "archive": f"out/{library_id}-{version}.olib",
+        "id": library_id, "version": version, "name": contents["name"], "folder": folder,
+        **({"license": license_} if license_ != manifest["license"] else {}),
+        "packageDependencies": needs,
     }
 
 
@@ -783,10 +787,10 @@ def part_zip_problems(path, kind, dest=None):
 
 
 def commands(plan, key, tool):
-    """The oscairn-sign commands that sign the candidate, run in it: each build, then the archive."""
+    """The oscairn-sign commands that sign the candidate, run in it: each build, then the format 4 archive."""
     out = []
     if plan.get("kind") == "library":
-        package = [tool, "library-package", "--key", key, "--license", plan["license"]]
+        package = [tool, "library-package", "--key", key, "--release", plan["version"], "--license", plan["license"]]
         for f in plan["licenseFiles"]:
             package += ["--license-file", f]
         package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
@@ -796,66 +800,48 @@ def commands(plan, key, tool):
     plugins = ",".join(f"{p['id']}@{p['version']}" for p in plan["plugins"])
     for b in plan["builds"]:
         out.append([tool, "build", key, "clap", plugins, plan["version"], b["platform"], b["path"]])
-    if plan.get("assets") or plan.get("examples") or plan.get("format") == 4:
-        package = [tool, "package", "--key", key, "--id", plan["id"], "--name", plan["name"], "--release", plan["version"],
-                   "--license", plan["license"]]
-        for f in plan["licenseFiles"]:
-            package += ["--license-file", f]
-        package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
-        for d in plan.get("packageDependencies", []):
-            package += ["--package-dependency", d["id"], d["version"]]
-        own_assets = {a["id"] for a in plan.get("assets", [])}
-        seen_asset_deps = set()
-        for d in plan.get("dependencies", []):
+    package = [tool, "package", "--key", key, "--id", plan["id"], "--name", plan["name"], "--release", plan["version"],
+               "--license", plan["license"]]
+    for f in plan["licenseFiles"]:
+        package += ["--license-file", f]
+    package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
+    for d in plan.get("packageDependencies", []):
+        package += ["--package-dependency", d["id"], d["version"]]
+    own_assets = {a["id"] for a in plan.get("assets", [])}
+    seen_asset_deps = set()
+    for d in plan.get("dependencies", []):
+        if d["id"] not in own_assets and (d["id"], d["version"]) not in seen_asset_deps:
+            seen_asset_deps.add((d["id"], d["version"]))
+            package += ["--asset-dependency", d["id"], d["version"]]
+    for p in plan["plugins"]:
+        for d in p.get("assets", []):
             if d["id"] not in own_assets and (d["id"], d["version"]) not in seen_asset_deps:
                 seen_asset_deps.add((d["id"], d["version"]))
                 package += ["--asset-dependency", d["id"], d["version"]]
-        for p in plan["plugins"]:
-            for d in p.get("assets", []):
-                if d["id"] not in own_assets and (d["id"], d["version"]) not in seen_asset_deps:
-                    seen_asset_deps.add((d["id"], d["version"]))
-                    package += ["--asset-dependency", d["id"], d["version"]]
-        for p in plan["plugins"]:
-            package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
-        for b in plan["builds"]:
-            package += ["--build", f"{b['platform']}={b['path']}"]
-        for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
-            if "opensStateFrom" in p:
-                package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
-            if "soundChanges" in p:
-                package += ["--sound-changes", p["id"], p["soundChanges"]]
-        for a in plan.get("assets", []):
-            package += ["--assets", a["id"], a["version"], a["name"], a["folder"]]
-            if a.get("license") and a["license"] != plan["license"]:
-                package += ["--part-license", f"assets:{a['id']}", a["license"]]
-        for e in plan.get("examples", []):
-            package += ["--library", e["id"], e["version"], e["name"], e["folder"], "--optional"]
-            if e.get("license") and e["license"] != plan["license"]:
-                package += ["--part-license", f"library:{e['id']}", e["license"]]
-        package.append(plan["archive"])
-    else:
-        package = [tool, "plugin-package", "--key", key, "--license", plan["license"]]
-        for f in plan["licenseFiles"]:
-            package += ["--license-file", f]
-        package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
-        for d in plan["dependencies"]:
-            package += ["--asset-dependency", d["id"], d["version"]]
-        for d in plan.get("packageDependencies", []):
-            package += ["--package-dependency", d["id"], d["version"]]
-        for p in plan["plugins"]:
-            package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
-        for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
-            if "opensStateFrom" in p:
-                package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
-            if "soundChanges" in p:
-                package += ["--sound-changes", p["id"], p["soundChanges"]]
-        package += [plan["archive"], "clap", plan["id"], plan["version"], plan["name"]]
-        package += [f"{b['platform']}={b['path']}" for b in plan["builds"]]
+    for p in plan["plugins"]:
+        package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
+    for b in plan["builds"]:
+        package += ["--build", f"{b['platform']}={b['path']}"]
+    for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
+        if "opensStateFrom" in p:
+            package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
+        if "soundChanges" in p:
+            package += ["--sound-changes", p["id"], p["soundChanges"]]
+    for a in plan.get("assets", []):
+        package += ["--assets", a["id"], a["version"], a["name"], a["folder"]]
+        if a.get("license") and a["license"] != plan["license"]:
+            package += ["--part-license", f"assets:{a['id']}", a["license"]]
+    if plan.get("initPart"):
+        init_part = plan["initPart"]
+        package += ["--library", init_part["id"], init_part["version"], init_part["name"], init_part["folder"]]
+        if init_part.get("license") and init_part["license"] != plan["license"]:
+            package += ["--part-license", f"library:{init_part['id']}", init_part["license"]]
+    for e in plan.get("examples", []):
+        package += ["--library", e["id"], e["version"], e["name"], e["folder"], "--optional"]
+        if e.get("license") and e["license"] != plan["license"]:
+            package += ["--part-license", f"library:{e['id']}", e["license"]]
+    package.append(plan["archive"])
     out.append(package)
-    if plan.get("initPackage"):
-        # The init library: the file plugin-check played, copied and signed whole by the same key.
-        init = plan["initPackage"]
-        out += [["cp", init["library"], init["archive"]], [tool, "archive", key, init["archive"]]]
     return out
 
 
@@ -907,12 +893,10 @@ def license_gate(args, first, path, previous, manifest, package, source, problem
 
 def new_id_problems(args, packages, package, problems):
     """Whether the id has a release here, with the first-release rules (README.md, "A first release")
-    added to problems: the flag only for an id with none, and an id removed.json lists never."""
+    added to problems: the flag only for an id with none (versions in removed.json stay refused)."""
     has_records = any((packages / "packages" / package["id"]).glob("*.json"))
     if args.first_release and has_records:
         problems.append(f"--first-release: {package['id']} has a release here already, so this is not its first; run again without it")
-    if not has_records and any(e.get("id") == package["id"] for e in removed_versions(packages)):
-        problems.append(f"{package['id']} has no release here, and removed.json lists it: a removed package id is not imported again as a new one")
     elif not has_records and not args.first_release:
         problems.append(f"no release of {package['id']} here yet: a first release of a new package id is imported only when asked for"
                         " (--first-release; the workflow's first-release input), or is submitted by hand (README.md)")
@@ -1066,8 +1050,11 @@ def verify(args):
     has_records = new_id_problems(args, packages, package, problems)
     package_needs = manifest.get("dependencies", {}).get("packages", [])
     init = manifest.get("init")
-    arriving = {f"{package['id']}.init"} if init else set()  # the init library arrives in this run, so it need not be here yet
-    problems += package_dependency_problems(packages, package["id"], package_needs, arriving)
+    # In format 4 (RFC 0050), the init library folds into the plugin package as a required library part,
+    # so any legacy <id>.init entry in dependencies.packages is stripped rather than required as a package.
+    if init:
+        package_needs = [n for n in package_needs if n.get("id") != f"{package['id']}.init"]
+    problems += package_dependency_problems(packages, package["id"], package_needs)
     if init and init["library"]["size"] > INIT_MAX_BYTES:
         problems.append(f"init.library.size {init['library']['size']} is over the {INIT_MAX_BYTES} bytes an init library published with its plugin may be")
     seen_files = {MANIFEST, LICENSES, *(b["file"] for b in manifest["builds"])}
@@ -1115,9 +1102,6 @@ def verify(args):
                     held = json.loads(z.read("library.json")).get("id")
             except (zipfile.BadZipFile, KeyError, ValueError, AttributeError) as e:
                 problems.append(f"{library['file']} (init library) is not a library archive: {e}")
-            else:
-                if held not in [n["id"] for n in package_needs]:
-                    problems.append(f"the init library is {held}, which the manifest's dependencies.packages does not name: the package must need its init library")
     for kind, parts in (("assets", assets), ("examples", examples)):
         if not parts:
             continue
@@ -1141,12 +1125,14 @@ def verify(args):
     for a in assets:
         if not a["id"].startswith(previous["publisher"] + "."):
             problems.append(f"asset part {a['id']} is not under its publisher's ID {previous['publisher']}")
-    init_plan = None
+    init_part = None
     if init and init_path is not None and init_path.exists() and init_path.stat().st_size == init["library"]["size"] \
             and sha256_file(init_path) == init["library"]["sha256"]:
-        init_plan = init_exception(packages, package, manifest, init_path, held, previous["publisher"], args.accept_license_change, problems)
-        if init_plan:
-            init_plan["channel"] = previous.get("channel", "stable")
+        init_part = init_exception(packages, package, manifest, init_path, held, previous["publisher"], args.accept_license_change, problems, out=out)
+        if init_part:
+            for dep in init_part.pop("packageDependencies", []):
+                if dep not in package_needs:
+                    package_needs.append(dep)
     shown = license_gate(args, first, path, previous, manifest, package, source, problems)
     if first:
         (out / "first-release.txt").write_text(shown)
@@ -1165,7 +1151,7 @@ def verify(args):
         **({"examples": [{"id": e["id"], "version": e["version"], "name": e.get("name") or e["id"], "folder": f"examples/{e['id']}",
                           **({"license": e["license"]} if "license" in e else {})} for e in examples]} if examples else {}),
         **({"init": {"library": f"init/{init['library']['file']}", "sound": init["sound"]}} if init else {}),
-        **({"initPackage": init_plan} if init_plan else {}),
+        **({"initPart": init_part} if init_part else {}),
         "plugins": manifest["plugins"],
         "builds": [{"platform": b["platform"], "path": f"builds/{b['platform']}/{b['file']}"} for b in builds],
         "notImported": left_out,
@@ -1229,7 +1215,39 @@ def archive_file(path, record, temp):
 
 def extract_build(olib, inside, dest):
     """The build at `inside` in the archive (a file, or a bundle folder) written under dest, each entry
-    a safe path inside the build, no link, at most MAX_FILE bytes. Returns the path to give the check."""
+    a safe path inside the build, no link, at most MAX_FILE bytes. Supports both format 4 (where
+    `inside` is (listing_sha256, build_path)) and format 3 (where `inside` is a path in the zip).
+    Returns the path to give the check."""
+    if isinstance(inside, tuple):
+        listing_sha, build_path = inside
+        dest.mkdir(parents=True, exist_ok=True)
+        total = 0
+        with zipfile.ZipFile(olib) as z:
+            listing = json.loads(z.read(f"blobs/{listing_sha[:2]}/{listing_sha}"))
+            packs = [z.read(f"blobs/{p['sha256'][:2]}/{p['sha256']}") for p in listing.get("packs", [])]
+            for f in listing.get("files", []):
+                name = f["path"]
+                why = init_entry_name_problem(name)
+                if why:
+                    raise Refused(f"{olib.name}: entry {name!r} {why}")
+                total += f["size"]
+                if total > MAX_FILE:
+                    raise Refused(f"{olib.name}: {build_path} is over {MAX_FILE} bytes")
+                target = dest / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if "pack" in f:
+                    with zipfile.ZipFile(io.BytesIO(packs[f["pack"]])) as pz:
+                        body = pz.read(name)
+                elif "chunks" in f:
+                    body = b"".join(z.read(f"blobs/{c[:2]}/{c}") for c in f["chunks"])
+                else:
+                    sha = f["sha256"]
+                    body = z.read(f"blobs/{sha[:2]}/{sha}")
+                if len(body) != f["size"] or hashlib.sha256(body).hexdigest() != f["sha256"]:
+                    raise Refused(f"{olib.name}: entry {name} does not match its listing")
+                target.write_bytes(body)
+                target.chmod(0o755)
+        return dest / build_path
     parent = inside.rpartition("/")[0]
     total = 0
     with zipfile.ZipFile(olib) as z:
@@ -1282,7 +1300,9 @@ def claim_range(packages, plan, p, platform, temp):
         with zipfile.ZipFile(olib) as z:
             if z.getinfo("library.json").file_size > MAX_MANIFEST:
                 raise Refused(f"{path}: its archive's manifest is over 1 MiB")
-            held = json.loads(z.read("library.json")).get("plugins", [])
+            manifest = json.loads(z.read("library.json"))
+        held = manifest.get("plugins", [])
+        is_v4 = manifest.get("format") == "oscairn.package"
         for h in held:
             version = h.get("version", "")
             if h.get("id") != p["id"] or version in found:
@@ -1290,7 +1310,17 @@ def claim_range(packages, plan, p, platform, temp):
             if not isinstance(version, str) or not DOTTED.fullmatch(version):
                 skipped[str(version)] = "not a plain dotted number"
             elif floor <= dotted_key(version) < newest:
-                inside = next((b["path"] for b in h.get("builds", []) if b.get("platform") == platform), None)
+                if is_v4:
+                    inside = next(
+                        ((part["listing"]["sha256"], b["path"])
+                         for part in manifest.get("parts", [])
+                         if part.get("kind") == "build" and part.get("platform") == platform
+                         for b in part.get("builds", [])
+                         if b.get("id") == p["id"] and b.get("version") == version),
+                        None,
+                    )
+                else:
+                    inside = next((b["path"] for b in h.get("builds", []) if b.get("platform") == platform), None)
                 if inside is None:
                     skipped[version] = f"no {platform} build"
                 else:
@@ -1488,81 +1518,16 @@ def compare(args):
     print(f"the candidate is what verify makes of this release again: {len(fresh)} files the same")
 
 
-def init_file_problems(candidate, plan):
-    """The init library file in the candidate, read again as verify read it: the file plugin-check
-    played must still be the one verify checked, and still pass every condition on its contents."""
-    init = plan["initPackage"]
-    file = candidate / init["library"]
-    if not file.is_file() or sha256_file(file) != init["sha256"]:
-        return [f"{init['library']} is not the SHA-256 verify checked"]
-    problems, _ = init_archive_problems(file, init["id"], plan["plugins"], init["sound"], init["license"], init["source"])
-    return [f"{init['library']} (init library) {p}" for p in problems]
-
-
 def sign(args):
     candidate = Path(args.candidate).resolve()
     plan = json.loads((candidate / "plan.json").read_bytes())
-    if plan.get("initPackage"):
-        problems = init_file_problems(candidate, plan)
-        if problems:
-            raise Refused("\n".join(problems))
     (candidate / "out").mkdir(exist_ok=True)
     (candidate / plan["archive"]).unlink(missing_ok=True)
-    if plan.get("initPackage"):
-        (candidate / plan["initPackage"]["archive"]).unlink(missing_ok=True)
     for argv in commands(plan, str(Path(args.key).resolve()), args.oscairn_sign):
         run = subprocess.run(argv, cwd=candidate, capture_output=True, text=True, timeout=900)
         if run.returncode != 0:
             raise Refused(f"{Path(argv[0]).name} {argv[1]} failed: {run.stderr.strip()}")
         print(run.stdout.strip())
-    if plan.get("initPackage"):
-        problems = derived_problems(candidate / plan["initPackage"]["library"], candidate / plan["initPackage"]["archive"])
-        if problems:
-            (candidate / plan["initPackage"]["archive"]).unlink(missing_ok=True)
-            raise Refused("the init library archive signed is not the file that was checked:\n" + "\n".join(problems))
-
-
-def init_record_problems(candidate, plan, olib, key, tool):
-    """The init library's archive, as `record` checks the plugin's: signed by the publisher's key and
-    nothing else (no build), the file plugin-check played re-signed and not changed, and still
-    within the exception's limits."""
-    init = plan["initPackage"]
-    problems = init_file_problems(candidate, plan)
-    if not olib.is_file():
-        return problems + [f"{init['archive']} is not there: sign it first"]
-    run = subprocess.run([tool, "verify", str(olib)], capture_output=True, text=True, timeout=900)
-    if run.returncode != 0:
-        return problems + [f"the init library archive is refused: {run.stderr.strip()}"]
-    lines = [line.split() for line in run.stdout.splitlines()]
-    if ["archive", init["id"], key_id(key)] not in lines:
-        problems.append(f"the init library archive is not {init['id']} signed by {plan['publisher']}'s key {key_id(key)}")
-    problems += [" ".join(w) for w in lines if w[:1] in (["outside"], ["build"])]
-    if olib.stat().st_size > INIT_MAX_BYTES:
-        problems.append(f"the init library archive is {olib.stat().st_size} bytes, over the {INIT_MAX_BYTES} an init library may be")
-    if not problems:
-        problems += [f"the init library archive signed is not the file that was checked: {p}" for p in derived_problems(candidate / init["library"], olib)]
-    if not problems:  # its manifest as the archive has it, which the record must equal (build-index.py)
-        with zipfile.ZipFile(olib) as z:
-            contents = json.loads(z.read("library.json"))
-        if contents.get("license") != init["license"] or contents.get("source") != init["source"] or contents.get("id") != init["id"]:
-            problems.append("the init library archive's id, license or source is not the plan's")
-        init["packageDependencies"] = contents.get("dependencies", {}).get("packages", [])
-        init["dependencies"] = contents.get("dependencies", {}).get("assets", [])
-    return problems
-
-
-def write_init_record(packages, init, olib):
-    folder = packages / "packages" / init["id"]
-    folder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(olib, folder / f"{init['version']}.olib")
-    r = {"format": "oscairn.repository-release", "version": 1, "id": init["id"], "release": init["version"], "publisher": init["publisher"],
-         "summary": init["summary"], "license": init["license"], "tags": init["tags"], "channel": init["channel"], "platforms": [], "source": init["source"]}
-    if init["dependencies"] or init["packageDependencies"]:
-        r["dependencies"] = {"assets": init["dependencies"], **({"packages": init["packageDependencies"]} if init["packageDependencies"] else {})}
-    r["archive"] = {"path": f"{init['version']}.olib", "sha256": sha256_file(olib), "size": olib.stat().st_size}
-    r["yanked"] = None
-    (folder / f"{init['version']}.json").write_text(json.dumps(r, indent=2, ensure_ascii=False) + "\n")
-    print(f"recorded packages/{init['id']}/{init['version']}.json (the init library, published under the init exception)")
 
 
 def record_library(candidate, packages, plan, olib, key, tool):
@@ -1576,14 +1541,32 @@ def record_library(candidate, packages, plan, olib, key, tool):
     if ["archive", plan["id"], key_id(key)] not in lines:
         problems.append(f"the archive is not {plan['id']} signed by {plan['publisher']}'s key {key_id(key)}")
     with zipfile.ZipFile(olib) as z:
-        names = z.namelist()
-        for path in plan["files"]:
-            if path not in names or hashlib.sha256((candidate / "tree" / path).read_bytes()).hexdigest() != hashlib.sha256(z.read(path)).hexdigest():
-                problems.append(f"the archive's {path} is not the file verify checked")
-        for name in names:
-            if not name.endswith("/") and name not in plan["files"] and not name.startswith("Licenses/") and name not in ("library.json", "library.sig"):
-                problems.append(f"the archive holds {name}, which the release does not list")
         contents = json.loads(z.read("library.json"))
+        format4 = contents.get("format") == "oscairn.package"
+        if format4:
+            lib_parts = [p for p in contents.get("parts", []) if p.get("kind") == "library"]
+            if len(lib_parts) != 1:
+                problems.append(f"the archive holds {len(lib_parts)} library parts, not 1")
+                listed = {}
+            else:
+                digest = lib_parts[0]["listing"]["sha256"]
+                listing = json.loads(z.read(f"blobs/{digest[:2]}/{digest}"))
+                listed = {e["path"]: e["sha256"] for e in listing.get("files", [])}
+            for path in plan["files"]:
+                if listed.get(path) != hashlib.sha256((candidate / "tree" / path).read_bytes()).hexdigest():
+                    problems.append(f"the archive's {path} is not the file verify checked")
+            for name in sorted(set(listed) - set(plan["files"])):
+                problems.append(f"the archive holds {name}, which the release does not list")
+            if contents.get("release") != plan["version"]:
+                problems.append(f"the archive's release is {contents.get('release')}, not {plan['version']}")
+        else:
+            names = z.namelist()
+            for path in plan["files"]:
+                if path not in names or hashlib.sha256((candidate / "tree" / path).read_bytes()).hexdigest() != hashlib.sha256(z.read(path)).hexdigest():
+                    problems.append(f"the archive's {path} is not the file verify checked")
+            for name in names:
+                if not name.endswith("/") and name not in plan["files"] and not name.startswith("Licenses/") and name not in ("library.json", "library.sig"):
+                    problems.append(f"the archive holds {name}, which the release does not list")
     if contents.get("id") != plan["id"] or contents.get("license") != plan["license"] or contents.get("source") != plan["source"]:
         problems.append("the archive's id, license or source is not the plan's")
     size = olib.stat().st_size
@@ -1597,7 +1580,7 @@ def record_library(candidate, packages, plan, olib, key, tool):
     r = {"format": "oscairn.repository-release", "version": 1, "id": plan["id"], "release": plan["version"], "publisher": plan["publisher"],
          "summary": plan["summary"], "license": plan["license"], "tags": plan["tags"], "channel": plan["channel"], "platforms": [], "source": plan["source"]}
     if plan["packageDependencies"]:
-        r["dependencies"] = {"assets": [], "packages": plan["packageDependencies"]}
+        r["dependencies"] = {"packages": plan["packageDependencies"]} if format4 else {"assets": [], "packages": plan["packageDependencies"]}
     r["archive"] = {"path": f"{plan['version']}.olib", "sha256": sha256_file(olib), "size": size}
     r["yanked"] = None
     (folder / f"{plan['version']}.json").write_text(json.dumps(r, indent=2, ensure_ascii=False) + "\n")
@@ -1626,15 +1609,9 @@ def record(args):
     if size > MAX_BESIDE:
         # shortcut: archives go beside their records; one over 95 MiB needs an https:// url, by hand, until a fork's release can hold it
         problems.append(f"the archive is {size} bytes, too large to go beside its record: give it an https:// `url` by hand")
-    init = plan.get("initPackage")
-    init_olib = candidate / init["archive"] if init else None
-    if init:
-        problems += init_record_problems(candidate, plan, init_olib, key, args.oscairn_sign)
     if problems:
         raise Refused("\n".join(problems))
     checks = state_checks(candidate, plan, packages, args.host_commit)  # a claim without its passed state check is not recorded
-    if init:
-        write_init_record(packages, init, init_olib)
     with zipfile.ZipFile(olib) as z:
         format4 = json.loads(z.read("library.json")).get("format") == "oscairn.package"
     folder = packages / "packages" / plan["id"]

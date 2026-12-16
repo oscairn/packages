@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import platform
+import secrets
 import shutil
 import struct
 import subprocess
@@ -73,18 +74,37 @@ def elf_too_new():
     return head + segments + b"".join(struct.pack("<QQ", t, v) for t, v in dynamic) + strings + need
 
 
+def macho_clean():
+    """A 64-bit arm64 Mach-O bundle loading only libSystem (no outside libraries or LC_RPATH)."""
+    name = b"/usr/lib/libSystem.B.dylib"
+    size = (24 + len(name) + 1 + 7) & ~7
+    cmd = struct.pack("<III", 0xC, size, 24) + bytes(12) + name + bytes(size - 24 - len(name))
+    return struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 8, 1, len(cmd), 0, 0) + cmd
+
+
+def make_key(tool, path, temp):
+    """Writes a throwaway oscairn-key-1 file and returns (key_id, public_hex)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("oscairn-key-1\n" + secrets.token_hex(32) + "\n")
+    path.chmod(0o600)
+    probe, sig = temp / ".probe", temp / ".probe.sig"
+    probe.write_bytes(b"probe\n")
+    out = run(tool, "file", path, probe, sig)
+    assert out.returncode == 0, out.stderr
+    out = run(tool, "verify-file", probe, sig)
+    assert out.returncode == 0, out.stderr
+    _, key_id, public = out.stdout.split()
+    return key_id, public
+
+
 def main(tool, plugin_check=None):
     temp = Path(tempfile.mkdtemp(prefix="oscairn-import-test-"))
     try:
-        out = run(tool, "key", temp / "keys" / "test.key")
-        assert out.returncode == 0, out.stderr
-        _, test_id, test_key = out.stdout.split()
+        test_id, test_key = make_key(tool, temp / "keys" / "test.key", temp)
 
-        # What the last release holds: its macOS build and license files.
-        with zipfile.ZipFile(PREVIOUS / "0.1.4.olib") as z:
-            names = z.namelist()
-            bundle = z.read(next(n for n in names if n.endswith("/macos-arm64/oscairn-arpeggiator.clap")))
-            licenses = {n[len("Licenses/"):]: z.read(n) for n in names if n.startswith("Licenses/")}
+        # A clean synthetic macOS arm64 build and license file for the previous 0.1.4 release fixture.
+        bundle = macho_clean()
+        licenses = {"oscairn-arpeggiator-LICENSE": b"MIT License\n"}
 
         # The fork: a git repository with the release's tag, annotated, in both forms.
         fork = temp / "git" / "oscairn" / "arpeggiator"
@@ -95,12 +115,33 @@ def main(tool, plugin_check=None):
             assert run("git", "-C", fork, *command).returncode == 0
         revision = run("git", "-C", fork, "rev-parse", "HEAD").stdout.strip()
 
-        # This repository as the import sees it: the publisher with the test key, and the last release.
+        # This repository as the import sees it: the publisher with the test key, and a format 4 previous release (0.1.4).
         packages = temp / "packages"
         (packages / "publishers").mkdir(parents=True)
-        (packages / "packages").mkdir()
-        # Only 0.1.4, the release the fixture is made from: a newer record here (its license files named otherwise) must not change what the test compares with.
-        shutil.copytree(PREVIOUS, packages / "packages" / PREVIOUS.name, ignore=lambda d, names: [n for n in names if not n.startswith("0.1.4.")])
+        prev_dir = packages / "packages" / "org.oscairn.arpeggiator"
+        prev_dir.mkdir(parents=True)
+        prev_build = temp / "prev-arp.clap"
+        prev_build.write_bytes(bundle)
+        prev_lic = temp / "oscairn-arpeggiator-LICENSE"
+        prev_lic.write_bytes(licenses["oscairn-arpeggiator-LICENSE"])
+        assert run(tool, "build", temp / "keys" / "test.key", "clap", "org.oscairn.arpeggiator@0.1.4", "0.1.4", "macos-arm64", prev_build).returncode == 0
+        prev_olib = prev_dir / "0.1.4.olib"
+        out = run(tool, "package", "--key", temp / "keys" / "test.key",
+                  "--id", "org.oscairn.arpeggiator", "--name", "Oscairn Arpeggiator", "--release", "0.1.4",
+                  "--license", "MIT", "--license-file", prev_lic,
+                  "--source", "https://github.com/oscairn/arpeggiator", revision,
+                  "--plugin", "org.oscairn.arpeggiator@0.1.4", "Oscairn Arpeggiator",
+                  "--build", f"macos-arm64={prev_build}", prev_olib)
+        assert out.returncode == 0, out.stderr
+        prev_data = prev_olib.read_bytes()
+        (prev_dir / "0.1.4.json").write_text(json.dumps({
+            "format": "oscairn.repository-release", "version": 1, "id": "org.oscairn.arpeggiator", "release": "0.1.4",
+            "publisher": "org.oscairn", "summary": "Oscairn's MIDI arpeggiator.", "license": "MIT", "tags": ["note-effect", "arpeggiator"],
+            "channel": "stable", "platforms": ["macos-arm64"],
+            "source": {"url": "https://github.com/oscairn/arpeggiator", "revision": revision},
+            "archive": {"path": "0.1.4.olib", "sha256": hashlib.sha256(prev_data).hexdigest(), "size": len(prev_data)},
+            "yanked": None,
+        }))
         publisher = {"format": "oscairn.repository-publisher", "version": 1, "id": "org.oscairn", "name": "Oscairn", "key": test_key,
                      "verification": "https://oscairn.org/.well-known/oscairn-publisher.json"}
         (packages / "publishers" / "org.oscairn.json").write_text(json.dumps(publisher))
@@ -308,8 +349,8 @@ def main(tool, plugin_check=None):
         check(result.returncode == 0, "it signs: " + result.stdout + result.stderr)
         result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", recorded)
         r = json.loads((recorded / "packages" / "org.oscairn.arpeggiator" / "0.1.5.json").read_bytes()) if result.returncode == 0 else {}
-        check(r.get("dependencies") == {"assets": [], "packages": [{"id": "org.oscairn.sample-types", "version": "1.0.0"}]},
-              "the record carries dependencies.packages beside dependencies.assets: " + result.stdout + result.stderr + json.dumps(r.get("dependencies")))
+        check(r.get("dependencies") == {"packages": [{"id": "org.oscairn.sample-types", "version": "1.0.0"}]},
+              "the record carries dependencies.packages (format 4): " + result.stdout + result.stderr + json.dumps(r.get("dependencies")))
         release(change=needing(("org.oscairn.sample-types", "1.0.0"), ("org.oscairn.sample-types", "0.9")))
         _, result = verify()
         check(result.returncode == 0, "a version already here or earlier verifies: " + result.stderr)
@@ -357,7 +398,7 @@ def main(tool, plugin_check=None):
         def library_of(library_id=init_id, sound="init", plays=plays_now, license_="MIT", source=source_now, extra=None,
                        manifest=lambda m: None, symlink=None, executable=None, second_manifest=None, nodes_list=False, text=True):
             """An init library archive, written entry by entry (as oscairn writes one, library.json first)."""
-            document = {"format": "oscairn.sound", "version": 8,
+            document = {"format": "oscairn.sound", "version": 8, "info": {"id": sound, "name": "Init"},
                         "nodes": {f"node-{i + 1}": {"plugin": {"format": "clap", "id": i_, "version": v, "pathHint": ""}} for i, (i_, v) in enumerate(plays)}}
             if nodes_list:
                 document["nodes"] = list(document["nodes"].values())
@@ -403,90 +444,53 @@ def main(tool, plugin_check=None):
         release(change=with_init())
         candidate, result = verify()
         plan = json.loads((candidate / "plan.json").read_bytes())
-        init_plan = plan.get("initPackage", {})
+        init_part = plan.get("initPart", {})
         check(result.returncode == 0 and (candidate / "init" / "init-library.olib").read_bytes() == content
               and plan["init"] == {"library": "init/init-library.olib", "sound": "init"}
-              and init_plan.get("id") == init_id and init_plan.get("version") == "0.1.5" and init_plan.get("license") == "MIT"
-              and init_plan.get("source") == source_now and init_plan.get("publisher") == "org.oscairn",
-              "an init library is fetched into the candidate and planned as <plugin>.init at the plugin's version: " + result.stdout + result.stderr)
+              and init_part.get("id") == init_id and init_part.get("version") == "0.1.5"
+              and init_part.get("folder") == f"init-part/{init_id}"
+              and (candidate / init_part["folder"] / "Sounds" / "Init.oscairn" / "sound.json").is_file()
+              and not any(d["id"] == init_id for d in plan.get("packageDependencies", [])),
+              "an init library is fetched, extracted as a required library part, and stripped from packageDependencies: " + result.stdout + result.stderr)
         script = (candidate / "sign.sh").read_text()
-        check("cp init/init-library.olib out/org.oscairn.arpeggiator.init-0.1.5.olib" in script and f'archive "$key" out/{init_id}-0.1.5.olib' in script
-              and "plugin-package" in script and "init-library" not in script.split("plugin-package")[1].split("\n")[0],
-              "sign.sh signs the init library with the same key, and it is not in the plugin's package")
+        check('"$sign" package --key "$key"' in script
+              and f"--library {init_id} 0.1.5 Init init-part/{init_id}" in script
+              and "--optional" not in script,
+              "sign.sh packs the init library as a required --library part in the plugin package")
         calls.unlink(missing_ok=True)
         result = run(sys.executable, "-I", SCRIPT, "plugin-check", "--candidate", candidate, "--platform", "macos-arm64", "--plugin-check", stub)
         argv = json.loads(calls.read_text().splitlines()[0]) if calls.exists() else []
         check(result.returncode == 0 and argv[-4:] == ["--library", str(candidate.resolve() / "init" / "init-library.olib"), "--sound", "init"],
               "plugin-check passes --library and --sound to oscairn-plugin-check: " + json.dumps(argv) + result.stdout + result.stderr)
 
-        # Both signed, recorded, and the index builds with both in one tree.
+        # Signed, recorded as one format 4 package holding the init library part, and checked by build-index.py.
         by_hand_init = temp / "by-hand-init"
         shutil.copytree(candidate, by_hand_init)
         result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
-        check(result.returncode == 0, "it signs the plugin and its init library: " + result.stdout + result.stderr)
+        check(result.returncode == 0, "it signs the plugin package with its init library part: " + result.stdout + result.stderr)
         both = temp / "packages-both"
         shutil.copytree(packages, both)
         result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", both)
-        check(result.returncode == 0 and "the init library, published under the init exception" in result.stdout, "it records both: " + result.stdout + result.stderr)
-        made_init = both / "packages" / init_id
-        result = run(tool, "verify", made_init / "0.1.5.olib")
-        check(result.returncode == 0 and f"archive {init_id} {test_id}" in result.stdout and "build " not in result.stdout,
-              "the init library's .olib verifies, signed by the test key, with no build: " + result.stdout + result.stderr)
-        r = json.loads((made_init / "0.1.5.json").read_bytes())
-        check(r["release"] == "0.1.5" and r["publisher"] == "org.oscairn" and r["license"] == "MIT" and r["source"] == source_now and r["platforms"] == []
-              and r["archive"]["path"] == "0.1.5.olib" and r["yanked"] is None and "dependencies" not in r, "its record has the plugin's version, publisher, license and source: " + json.dumps(r))
+        check(result.returncode == 0 and not (both / "packages" / init_id / "0.1.5.json").exists(),
+              "it records only the plugin package (no separate .init package): " + result.stdout + result.stderr)
+        result = run(tool, "verify", both / "packages" / "org.oscairn.arpeggiator" / "0.1.5.olib")
+        check(result.returncode == 0 and f"archive org.oscairn.arpeggiator {test_id}" in result.stdout
+              and f"part library {init_id} 0.1.5 -" in result.stdout,
+              "the plugin .olib verifies with its required init library part: " + result.stdout + result.stderr)
         r = json.loads((both / "packages" / "org.oscairn.arpeggiator" / "0.1.5.json").read_bytes())
-        check(r["dependencies"]["packages"] == [{"id": init_id, "version": "0.1.5"}], "the plugin's record names the init library at this version")
+        check("dependencies" not in r, "the plugin's record does not depend on a separate .init package: " + json.dumps(r))
         checked = temp / "checked-both"
         (checked / "packages" / "org.oscairn.arpeggiator").mkdir(parents=True)
-        (checked / "packages" / init_id).mkdir(parents=True)
         shutil.copytree(both / "publishers", checked / "publishers")
         shutil.copy(REPO / "repository-config.json", checked)
         shutil.copy(REPO / "revoked.json", checked)
         for f in ("0.1.5.json", "0.1.5.olib"):
             shutil.copy(both / "packages" / "org.oscairn.arpeggiator" / f, checked / "packages" / "org.oscairn.arpeggiator")
-            shutil.copy(made_init / f, checked / "packages" / init_id)
         index = lambda root: run(sys.executable, "-I", HERE / "build-index.py", "--check", "--oscairn-sign", tool, "--repo", root, "--cache", temp / "cache-init", "--out", temp / "site-init", "--serial", "0")
         result = index(checked)
-        check(result.returncode == 0, "build-index.py --check passes the plugin and its init library arriving together: " + result.stdout + result.stderr)
-        shutil.rmtree(checked / "packages" / init_id)
-        result = index(checked)
-        check(result.returncode != 0 and f"needs the package {init_id} 0.1.5 or later, which this repository does not have" in result.stderr,
-              "and refuses the plugin without its init library: " + result.stderr)
-
-        # What was signed is what was checked.
-        spec = importlib.util.spec_from_file_location("import_release", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        played = candidate / plan["initPackage"]["library"]
-        check(module.derived_problems(played, made_init / "0.1.5.olib") == [], "the published archive has the entries and bytes of the file that was played")
-        swapped = library_of(extra={"Licenses/LICENSE": b"another text\n"})
-        (temp / "swapped.olib").write_bytes(swapped)
-        problems = module.derived_problems(played, temp / "swapped.olib")
-        check(any("Licenses/LICENSE differs" in p for p in problems), "a changed entry is found: " + json.dumps(problems))
-        (temp / "extra.olib").write_bytes(library_of(extra={"Samples/extra.osp": b"x"}))
-        check(any("Samples/extra.osp is only in" in p for p in module.derived_problems(played, temp / "extra.olib")), "an added entry is found")
-        # record refuses an archive signed from other content than the file played.
-        tampered = temp / "candidate-tampered"
-        shutil.copytree(by_hand_init, tampered)
-        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", tampered, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
-        shutil.copyfile(temp / "swapped.olib", tampered / plan["initPackage"]["archive"])
-        run(tool, "archive", temp / "keys" / "test.key", tampered / plan["initPackage"]["archive"])
-        fresh = temp / "packages-tampered"
-        shutil.copytree(packages, fresh)
-        before = tree(fresh)
-        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", tampered, "--oscairn-sign", tool, "--packages", fresh)
-        check(result.returncode == 1 and "is not the file that was checked: Licenses/LICENSE differs" in result.stderr and tree(fresh) == before,
-              "record refuses an init archive made from other content, writing nothing: " + result.stderr)
-        # sign refuses a file changed after verify.
-        changed = temp / "candidate-changed"
-        shutil.copytree(by_hand_init, changed)
-        (changed / plan["initPackage"]["library"]).write_bytes(swapped)
-        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", changed, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
-        check(result.returncode == 1 and "is not the SHA-256 verify checked" in result.stderr and not (changed / "out").exists(), "sign refuses an init file that is not the one verify checked: " + result.stderr)
-        # And by hand, sign.sh gives the same.
+        check(result.returncode == 0, "build-index.py --check passes the plugin with its folded init library part: " + result.stdout + result.stderr)
         result = run("sh", by_hand_init / "sign.sh", Path("keys") / "test.key", Path(tool).resolve(), cwd=temp)
-        check(result.returncode == 0 and module.derived_problems(played, by_hand_init / plan["initPackage"]["archive"]) == [], "sign.sh signs the init library too: " + result.stdout + result.stderr)
+        check(result.returncode == 0 and (by_hand_init / plan["archive"]).is_file(), "sign.sh signs the plugin with its init library part too: " + result.stdout + result.stderr)
 
         # The maintainers' writer: nodes a list, and no assets, dependencies or item signatures (but a license and source).
         def writer_made(m):
@@ -502,7 +506,7 @@ def main(tool, plugin_check=None):
         shutil.copytree(packages, recorded_writer)
         check(result.returncode == 0, "and signs: " + result.stdout + result.stderr)
         result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", recorded_writer)
-        r = json.loads((recorded_writer / "packages" / init_id / "0.1.5.json").read_bytes()) if result.returncode == 0 else {}
+        r = json.loads((recorded_writer / "packages" / "org.oscairn.arpeggiator" / "0.1.5.json").read_bytes()) if result.returncode == 0 else {}
         check(result.returncode == 0 and r.get("license") == "MIT" and r.get("source") == source_now, "and records, with the license and the source: " + result.stderr + json.dumps(r))
 
         release()
@@ -511,7 +515,7 @@ def main(tool, plugin_check=None):
         result = run(sys.executable, "-I", SCRIPT, "plugin-check", "--candidate", candidate, "--platform", "macos-arm64", "--plugin-check", stub)
         argv = json.loads(calls.read_text().splitlines()[0]) if calls.exists() else []
         script = (candidate / "sign.sh").read_text()
-        check(result.returncode == 0 and "--library" not in argv and "--sound" not in argv and "initPackage" not in json.loads((candidate / "plan.json").read_bytes())
+        check(result.returncode == 0 and "--library" not in argv and "--sound" not in argv and "initPart" not in json.loads((candidate / "plan.json").read_bytes())
               and "init" not in script.replace("# ", ""), "a release without init is unchanged: neither is passed, nothing is planned for it: " + json.dumps(argv))
 
         # A version removed.json lists is never imported again.
@@ -549,9 +553,14 @@ def main(tool, plugin_check=None):
         (packages / "removed.json").write_text(json.dumps({"format": "oscairn.repository-removals", "version": 1, "versions": [
             {"id": "org.oscairn.brandnew", "version": "0.9.0", "reason": "test", "date": "2026-11-17"}]}))
         release(change=new_id)
-        for extra in ((), ("--first-release",)):
-            _, result = verify(*extra)
-            check(result.returncode == 1 and "removed.json lists it" in result.stderr, f"a removed id is refused {'with' if extra else 'without'} the flag: " + result.stderr.strip()[-300:])
+        _, result = verify()
+        check(result.returncode == 1 and "no release of org.oscairn.brandnew here yet" in result.stderr, "a removed id without --first-release is refused: " + result.stderr.strip()[-300:])
+        _, result = verify("--first-release")
+        check(result.returncode == 0, "a removed id with --first-release at a new version (not in removed.json) is allowed: " + result.stderr.strip()[-300:])
+        (packages / "removed.json").write_text(json.dumps({"format": "oscairn.repository-removals", "version": 1, "versions": [
+            {"id": "org.oscairn.brandnew", "version": "0.1.5", "reason": "test", "date": "2026-11-17"}]}))
+        _, result = verify("--first-release")
+        check(result.returncode == 1 and "org.oscairn.brandnew 0.1.5 was removed (removed.json)" in result.stderr, "a removed exact version is refused even with --first-release: " + result.stderr.strip()[-300:])
         (packages / "removed.json").unlink()
         release()
 
@@ -566,32 +575,25 @@ def main(tool, plugin_check=None):
 
         refused("a tampered init library", "init library) is not the size and SHA-256 the manifest gives", sha="1" * 64)
         refused("an init library that is not an archive", "is not a library archive", data=b"not an archive")
-        refused("an init library its package does not need", "dependencies.packages must name org.oscairn.arpeggiator.init at 0.1.5", needs=())
         refused("an init file named as the manifest", "is also another file of the release", file="oscairn-release.json")
         # (a) the id
         record_of("org.oscairn.sample-content", "1.0.0")
-        refused("another library's id (not <plugin>.init)", "a release may publish only its own init library, org.oscairn.arpeggiator.init",
+        refused("another library's id (not <plugin>.init)", "a release may pack only its own init library, org.oscairn.arpeggiator.init",
                 data=library_of(library_id="org.oscairn.sample-content"), needs=(("org.oscairn.sample-content", "1.0.0"),))
-        refused("a library under the plugin's id but one more part", "a release may publish only its own init library", data=library_of(library_id=init_id + ".extra"))
-        refused("an init library under another plugin's id", "a release may publish only its own init library", data=library_of(library_id="org.oscairn.sampler.init"))
+        refused("a library under the plugin's id but one more part", "a release may pack only its own init library", data=library_of(library_id=init_id + ".extra"))
+        refused("an init library under another plugin's id", "a release may pack only its own init library", data=library_of(library_id="org.oscairn.sampler.init"))
         # (b) a brand-new plugin
         refused("an init library with a brand-new plugin (no --first-release)", "no release of org.oscairn.brandnew here yet: a first release of a new package id is imported only when asked for (--first-release",
                 change=lambda m: (with_init(data=library_of(library_id="org.oscairn.brandnew.init"), needs=(("org.oscairn.brandnew.init", "0.1.5"),))(m),
                                   m["package"].update(id="org.oscairn.brandnew")))
-        # (c) the publisher
-        (packages / "packages" / init_id / "0.1.0.json").write_text(json.dumps({"id": init_id, "release": "0.1.0", "publisher": "org.other", "license": "MIT", "yanked": None}))
-        refused("an init library whose earlier release is another publisher's", "is published by org.other, not org.oscairn")
-        (packages / "packages" / init_id / "0.1.0.json").write_text(json.dumps({"id": init_id, "release": "0.1.0", "publisher": "org.oscairn", "license": "MIT", "yanked": None}))
         # (d) the license and source
         refused("an init library under another license than the plugin's", "library.json's license is \"GPL-3.0-or-later\", not MIT", data=library_of(license_="GPL-3.0-or-later"))
         refused("an init library whose stated license is not the archive's", "library.json's license is \"MIT\", not CC0-1.0", license_="CC0-1.0")
         release(change=with_init(data=library_of(license_="CC0-1.0"), license_="CC0-1.0"))
         candidate, result = verify()
-        check(result.returncode == 1 and "the init library's license is not" in result.stderr and "MIT becomes CC0-1.0" in result.stderr,
-              "a license other than the init library's last release's is refused: " + result.stderr)
-        candidate, result = verify("--accept-license-change")
-        check(result.returncode == 0 and json.loads((candidate / "plan.json").read_bytes())["initPackage"]["license"] == "CC0-1.0",
-              "init.library.license is the record's license once the change is accepted: " + result.stdout + result.stderr)
+        check(result.returncode == 0 and json.loads((candidate / "plan.json").read_bytes())["initPart"]["license"] == "CC0-1.0"
+              and f"--part-license library:{init_id} CC0-1.0" in (candidate / "sign.sh").read_text(),
+              "init.library.license sets --part-license on the init library part: " + result.stdout + result.stderr)
         refused("an init library with no license", "library.json's license is null, not MIT", data=library_of(manifest=lambda m: m.pop("license")))
         refused("an init library with no source", "library.json's source is null", data=library_of(manifest=lambda m: m.pop("source")))
         refused("an init library with a LicenseRef- license and no text under Licenses/", "names a LicenseRef- and the archive has no text under Licenses/",
@@ -618,15 +620,10 @@ def main(tool, plugin_check=None):
         refused("a Sound saved with another version of the plugin", "was saved with org.oscairn.arpeggiator 0.1.3, and this release's is 0.1.4", data=library_of(plays=(("org.oscairn.arpeggiator", "0.1.3"),)))
         refused("a Sound playing another plugin", "plays org.oscairn.other, which this release does not have", data=library_of(plays=(("org.oscairn.arpeggiator", "0.1.4"), ("org.oscairn.other", "1"))))
         refused("a Sound with no plugin", "plays none of this release's plugins", data=library_of(plays=()))
-        # (f) a version never changes
-        (packages / "packages" / init_id / "0.1.5.json").write_text(json.dumps({"id": init_id, "release": "0.1.5", "publisher": "org.oscairn", "license": "MIT", "yanked": None}))
-        refused("an init library version already here", f"{init_id} 0.1.5 is here already: a version never changes once merged")
-        (packages / "packages" / init_id / "0.1.5.json").unlink()
-        # (g) the plugin names it at its own version, and the init exception reaches no other dependency
-        refused("a dependency on an older init library", "dependencies.packages must name org.oscairn.arpeggiator.init at 0.1.5", needs=((init_id, "0.1.4"),))
+        # (g) another missing package is still refused
         release(change=with_init(needs=((init_id, "0.1.5"), ("org.oscairn.nothing", "1.0.0"))))
         _, result = verify()
-        check(result.returncode == 1 and "needs the package org.oscairn.nothing 1.0.0 or later" in result.stderr, "the exception covers the init library only: another missing package is still refused: " + result.stderr)
+        check(result.returncode == 1 and "needs the package org.oscairn.nothing 1.0.0 or later" in result.stderr, "another missing package is still refused: " + result.stderr)
         shutil.rmtree(packages / "packages" / init_id)
 
         # A library-only release (kind library): type manifests and nothing else, no plugin and no build.
@@ -706,9 +703,13 @@ def main(tool, plugin_check=None):
         result = run(tool, "verify", archive)
         check(result.returncode == 0 and f"archive {lib_id} {test_id}" in result.stdout and "build " not in result.stdout, "the .olib verifies, signed by the test key, with no build: " + result.stdout + result.stderr)
         with zipfile.ZipFile(archive) as z:
-            names = sorted(n for n in z.namelist() if not n.endswith("/"))
-        check(names == ["Licenses/MIT.txt", f"Types/{lib_id}/sample.json", f"Types/{lib_id}/waveform.json", "library.json", "library.sig"] or
-              sorted(set(names) - {"library.sig"}) == ["Licenses/MIT.txt", f"Types/{lib_id}/sample.json", f"Types/{lib_id}/waveform.json", "library.json"], "the archive holds the two types, the license and library.json only: " + str(names))
+            lib_manifest = json.loads(z.read("library.json"))
+            lib_part = next(p for p in lib_manifest["parts"] if p["kind"] == "library")
+            lib_listing = json.loads(z.read(f"blobs/{lib_part['listing']['sha256'][:2]}/{lib_part['listing']['sha256']}"))
+            lib_files = sorted(f["path"] for f in lib_listing["files"])
+        check(lib_manifest.get("format") == "oscairn.package" and lib_manifest.get("release") == "1.0.0"
+              and lib_files == [f"Types/{lib_id}/sample.json", f"Types/{lib_id}/waveform.json"],
+              "the format 4 archive holds the two types in its library part: " + str(lib_files))
         checked = temp / "checked-library"
         (checked / "packages" / lib_id).mkdir(parents=True)
         shutil.copytree(packages / "publishers", checked / "publishers")
@@ -754,13 +755,18 @@ def main(tool, plugin_check=None):
         library_release("1.0.1", license_text="MIT License\n\nAnd one more condition.\n")
         _, result = library_verify(where=lib_packages)
         check(result.returncode == 1 and "license file MIT.txt changed" in result.stderr, "a changed license file is refused against the last release: " + result.stderr.strip()[-200:])
-        # removed.json: a removed id is refused with and without the flag.
+        # removed.json: without --first-release refused, with --first-release allowed at a new version, refused at exact removed version.
         library_release()
         (packages / "removed.json").write_text(json.dumps({"format": "oscairn.repository-removals", "version": 1, "versions": [
             {"id": lib_id, "version": "0.9.0", "reason": "test", "date": "2026-11-17"}]}))
-        for extra in ((), ("--first-release",)):
-            _, result = library_verify(*extra)
-            check(result.returncode == 1 and "removed.json lists it" in result.stderr, f"a removed library id is refused {'with' if extra else 'without'} the flag: " + result.stderr.strip()[-200:])
+        _, result = library_verify()
+        check(result.returncode == 1 and f"no release of {lib_id} here yet" in result.stderr, "a removed library id without --first-release is refused: " + result.stderr.strip()[-200:])
+        _, result = library_verify("--first-release")
+        check(result.returncode == 0, "a removed library id with --first-release at a new version is allowed: " + result.stderr.strip()[-200:])
+        (packages / "removed.json").write_text(json.dumps({"format": "oscairn.repository-removals", "version": 1, "versions": [
+            {"id": lib_id, "version": "1.0.0", "reason": "test", "date": "2026-11-17"}]}))
+        _, result = library_verify("--first-release")
+        check(result.returncode == 1 and f"{lib_id} 1.0.0 was removed (removed.json)" in result.stderr, "a removed library exact version is refused even with --first-release: " + result.stderr.strip()[-200:])
         (packages / "removed.json").unlink()
         # The publisher's claim (oscairn RFC 0043): opensStateFrom and soundChanges, from the manifest to `oscairn-sign plugin-package`,
         # a malformed one refused by verify (so before anything is signed), and the state check that must pass before a claim is recorded.
@@ -792,7 +798,29 @@ def main(tool, plugin_check=None):
               "a release with no claim has no state check and no claim in sign.sh: " + result.stderr)
 
         claims_packages = temp / "packages-claims"
-        shutil.copytree(PREVIOUS, claims_packages / "packages" / PREVIOUS.name, ignore=lambda d, names: [n for n in names if not n.startswith(("0.1.3.", "0.1.4."))])
+        claims_arp = claims_packages / "packages" / "org.oscairn.arpeggiator"
+        claims_arp.mkdir(parents=True)
+        for f in ("0.1.4.json", "0.1.4.olib"):
+            shutil.copy(prev_dir / f, claims_arp / f)
+        b013 = temp / "prev-arp-013.clap"
+        b013.write_bytes(bundle)
+        assert run(tool, "build", temp / "keys" / "test.key", "clap", "org.oscairn.arpeggiator@0.1.3", "0.1.3", "macos-arm64", b013).returncode == 0
+        olib013 = claims_arp / "0.1.3.olib"
+        assert run(tool, "package", "--key", temp / "keys" / "test.key",
+                   "--id", "org.oscairn.arpeggiator", "--name", "Oscairn Arpeggiator", "--release", "0.1.3",
+                   "--license", "MIT", "--license-file", prev_lic,
+                   "--source", "https://github.com/oscairn/arpeggiator", revision,
+                   "--plugin", "org.oscairn.arpeggiator@0.1.3", "Oscairn Arpeggiator",
+                   "--build", f"macos-arm64={b013}", olib013).returncode == 0
+        d013 = olib013.read_bytes()
+        (claims_arp / "0.1.3.json").write_text(json.dumps({
+            "format": "oscairn.repository-release", "version": 1, "id": "org.oscairn.arpeggiator", "release": "0.1.3",
+            "publisher": "org.oscairn", "summary": "Oscairn's MIDI arpeggiator.", "license": "MIT", "tags": ["note-effect", "arpeggiator"],
+            "channel": "stable", "platforms": ["macos-arm64"],
+            "source": {"url": "https://github.com/oscairn/arpeggiator", "revision": revision},
+            "archive": {"path": "0.1.3.olib", "sha256": hashlib.sha256(d013).hexdigest(), "size": len(d013)},
+            "yanked": None,
+        }))
         shutil.copytree(packages / "publishers", claims_packages / "publishers")
         result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
         check(result.returncode == 0, "a claiming release signs: " + result.stdout + result.stderr)
@@ -956,20 +984,42 @@ def main(tool, plugin_check=None):
         result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", same_candidate, "--rederived", again)
         check(result.returncode == 1 and "extra.sh is only in the candidate" in result.stderr, "a file that verify did not make is refused: " + result.stderr)
 
-        # A package that bundles several plugins: each plugin's own version, not the package's (the Effects package here, whose plugins have versions of their own).
+        # A package that bundles several plugins: each plugin's own version, not the package's.
         spec = importlib.util.spec_from_file_location("import_release", SCRIPT)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        fx_repo = temp / "effects-repo"
+        fx_dir = fx_repo / "packages" / "org.oscairn.effects"
+        fx_dir.mkdir(parents=True)
+        fx_build = temp / "fx.clap"
+        fx_build.write_bytes(bundle)
+        assert run(tool, "build", temp / "keys" / "test.key", "clap", "org.oscairn.effects.delay@0.2.9", "0.3.5", "macos-arm64", fx_build).returncode == 0
+        fx_olib = fx_dir / "0.3.5.olib"
+        assert run(tool, "package", "--key", temp / "keys" / "test.key",
+                   "--id", "org.oscairn.effects", "--name", "Oscairn Effects", "--release", "0.3.5",
+                   "--license", "MIT", "--license-file", prev_lic,
+                   "--source", "https://github.com/oscairn/effects", revision,
+                   "--plugin", "org.oscairn.effects.delay@0.2.9", "Delay",
+                   "--build", f"macos-arm64={fx_build}", fx_olib).returncode == 0
+        fx_data = fx_olib.read_bytes()
+        (fx_dir / "0.3.5.json").write_text(json.dumps({
+            "format": "oscairn.repository-release", "version": 1, "id": "org.oscairn.effects", "release": "0.3.5",
+            "publisher": "org.oscairn", "summary": "Effects.", "license": "MIT", "tags": ["effects"],
+            "channel": "stable", "platforms": ["macos-arm64"],
+            "source": {"url": "https://github.com/oscairn/effects", "revision": revision},
+            "archive": {"path": "0.3.5.olib", "sha256": hashlib.sha256(fx_data).hexdigest(), "size": len(fx_data)},
+            "yanked": None,
+        }))
         with tempfile.TemporaryDirectory() as scratch:
             bundle_plan = {"id": "org.oscairn.effects"}
-            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "macos-arm64", Path(scratch))
+            found, skipped = module.claim_range(fx_repo, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "macos-arm64", Path(scratch))
         check(found and all(v.startswith("0.2.") for v in found) and "0.2.10" not in found and not any(v.startswith("0.3.") for v in found),
               "a bundle's plugin is found by its own version (0.2.x), not the package's (0.3.x): " + str(sorted(found)) + str(skipped))
         with tempfile.TemporaryDirectory() as scratch:
-            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.10"}, "macos-arm64", Path(scratch))
+            found, skipped = module.claim_range(fx_repo, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.10"}, "macos-arm64", Path(scratch))
         check(found == {} and skipped == [], "with nothing older published in the range, there is nothing to check")
         with tempfile.TemporaryDirectory() as scratch:
-            found, skipped = module.claim_range(REPO, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "linux-riscv", Path(scratch))
+            found, skipped = module.claim_range(fx_repo, bundle_plan, {"id": "org.oscairn.effects.delay", "version": "0.2.10", "opensStateFrom": "0.2.0"}, "linux-riscv", Path(scratch))
         check(found == {} and skipped and all(s["reason"] == "no linux-riscv build" for s in skipped), "a version with no build for the platform is listed as skipped, with the reason: " + str(skipped))
 
         # record: a range whose published versions were all skipped is refused; "nothing to check" only where no version is published in it.
@@ -1083,9 +1133,8 @@ def main(tool, plugin_check=None):
         check(result.returncode == 0 and json.loads((shared_cand / "plan.json").read_bytes())["assets"][0]["name"] == "org.oscairn.shared-voicings",
               "an asset part matching plugins[].assets under the publisher verifies, defaulting name to id: " + result.stderr)
 
-        # Optional end-to-end format 4 sign + record + build-index.py --check when Rust oscairn-sign is provided.
-        import os as _os
-        v4_tool = _os.environ.get("OSCAIRN_SIGN_V4")
+        # End-to-end format 4 sign + record + build-index.py --check with Rust oscairn-sign.
+        v4_tool = tool
         if v4_tool:
             release(change=with_parts(
                 assets_list=good_assets, examples_list=good_examples,

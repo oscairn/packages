@@ -15,6 +15,7 @@ only in a temporary folder.
 import gzip
 import hashlib
 import json
+import secrets
 import shutil
 import subprocess
 import sys
@@ -37,14 +38,27 @@ def run(*command):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=300)
 
 
+def make_key(tool, path, temp):
+    """Writes a throwaway oscairn-key-1 file and returns (key_id, public_hex) via oscairn-sign file/verify-file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("oscairn-key-1\n" + secrets.token_hex(32) + "\n")
+    path.chmod(0o600)
+    probe, sig = temp / ".probe", temp / ".probe.sig"
+    probe.write_bytes(b"probe\n")
+    out = run(tool, "file", path, probe, sig)
+    assert out.returncode == 0, out.stderr
+    out = run(tool, "verify-file", probe, sig)
+    assert out.returncode == 0, out.stderr
+    _, key_id, public = out.stdout.split()
+    return key_id, public
+
+
 def main(tool):
     temp = Path(tempfile.mkdtemp(prefix="oscairn-revocations-test-"))
     try:
         keys, made = temp / "keys", {}
         for name in ("publisher", "root", "index"):
-            out = run(tool, "key", keys / f"{name}.key")
-            assert out.returncode == 0, out.stderr
-            _, _, made[name] = out.stdout.split()
+            _, made[name] = make_key(tool, keys / f"{name}.key", temp)
 
         repo = temp / "repo"
         (repo / "publishers").mkdir(parents=True)

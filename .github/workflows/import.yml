@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
       first-release:
-        description: "This is the first release of a package id with no release here yet (refused for an id that has one, or that removed.json lists)"
+        description: "This is the first release of a package id with no release here yet (refused for an id that has one; versions in removed.json stay refused)"
         type: boolean
         default: false
 
@@ -34,7 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "e17b016aa6d60b54f7e17faa83cf771f50893988" # one commit of it on its main for every job: C++ oscairn-sign (format 3) and Rust oscairn_package_sign (format 4: oscairn-sign package with --assets and --library --optional), oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
+  OSCAIRN_COMMIT: "e17b016aa6d60b54f7e17faa83cf771f50893988" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050), oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
 
 jobs:
   verify:
@@ -280,7 +280,7 @@ jobs:
         with:
           repository: ${{ env.OSCAIRN_REPOSITORY }}
           commit: ${{ env.OSCAIRN_COMMIT }}
-          targets: oscairn-sign oscairn_package_sign
+          targets: oscairn_package_sign
           cache: "false" # built here, never restored: jobs that run plugin code could have written that cache
 
       - uses: actions/download-artifact@v4
@@ -310,35 +310,25 @@ jobs:
         if: env.HAS_KEY == 'true'
         env:
           OSCAIRN_PUBLISHER_KEY: ${{ secrets.OSCAIRN_PUBLISHER_KEY }}
-          SIGN: ${{ steps.tools.outputs.path }}
           SIGN_V4: ${{ steps.tools.outputs.v4-path }}
         run: |
           umask 077
           key="$RUNNER_TEMP/publisher.key"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$OSCAIRN_PUBLISHER_KEY" > "$key"
-          sign_tool="$SIGN"
-          if python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); sys.exit(0 if p.get("assets") or p.get("examples") or p.get("format") == 4 else 1)' "$RUNNER_TEMP/candidate/plan.json"; then
-            sign_tool="$SIGN_V4"
-          fi
-          python3 -I scripts/import-release.py sign --candidate "$RUNNER_TEMP/candidate" --key "$key" --oscairn-sign "$sign_tool"
+          python3 -I scripts/import-release.py sign --candidate "$RUNNER_TEMP/candidate" --key "$key" --oscairn-sign "$SIGN_V4"
 
       - name: Record it, and check it as Check will
         # The archive signed by the publisher's key in publishers/ (a wrong secret fails here), then
         # build-index.py --check against this commit, so nothing published changes.
         if: env.HAS_KEY == 'true'
         env:
-          SIGN: ${{ steps.tools.outputs.path }}
           SIGN_V4: ${{ steps.tools.outputs.v4-path }}
         run: |
-          mkdir "$RUNNER_TEMP/previous"
+          mkdir -p "$RUNNER_TEMP/previous" packages
           cp -R packages publishers "$RUNNER_TEMP/previous/"
-          sign_tool="$SIGN"
-          if python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); sys.exit(0 if p.get("assets") or p.get("examples") or p.get("format") == 4 else 1)' "$RUNNER_TEMP/candidate/plan.json"; then
-            sign_tool="$SIGN_V4"
-          fi
-          python3 -I scripts/import-release.py record --candidate "$RUNNER_TEMP/candidate" --oscairn-sign "$sign_tool" --packages . --host-commit "$OSCAIRN_COMMIT"
-          python3 -I scripts/build-index.py --check --oscairn-sign "$sign_tool" --repo . --previous "$RUNNER_TEMP/previous" \
+          python3 -I scripts/import-release.py record --candidate "$RUNNER_TEMP/candidate" --oscairn-sign "$SIGN_V4" --packages . --host-commit "$OSCAIRN_COMMIT"
+          python3 -I scripts/build-index.py --check --oscairn-sign "$SIGN_V4" --repo . --previous "$RUNNER_TEMP/previous" \
             --cache "$RUNNER_TEMP/cache" --out "$RUNNER_TEMP/site" --serial 0
 
       - name: Open a pull request
@@ -352,7 +342,7 @@ jobs:
         run: |
           notice=$(cat "$RUNNER_TEMP/candidate/notice.txt")
           first=$(cat "$RUNNER_TEMP/candidate/first-release.txt" 2>/dev/null || true)
-          read -r id version fork tag revision init kind < <(python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); print(p["id"], p["version"], p["source"]["url"].rsplit("/", 1)[1], p["tag"], p["source"]["revision"], p.get("initPackage", {}).get("id", "-"), p.get("kind", "plugin"))' "$RUNNER_TEMP/candidate/plan.json")
+          read -r id version fork tag revision kind < <(python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); print(p["id"], p["version"], p["source"]["url"].rsplit("/", 1)[1], p["tag"], p["source"]["revision"], p.get("kind", "plugin"))' "$RUNNER_TEMP/candidate/plan.json")
           branch="import/$id-$version"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -360,12 +350,6 @@ jobs:
           git add "packages/$id/$version.json" "packages/$id/$version.olib"
           title="$id $version"
           extra=""
-          if [ "$init" != "-" ]; then
-            # The init library exception (README.md): the plugin's own init library, signed and added in this same run.
-            git add "packages/$init/$version.json" "packages/$init/$version.olib"
-            title="$id $version and its init library $init"
-            extra="Also publishes its init library $init $version, signed with the publisher key under the init library exception (README.md): the archive is the file plugin-check played, re-signed, with the same entries and bytes. "
-          fi
           body_first=""
           if [ -n "$first" ]; then
             # No earlier release to compare with: the approver accepts this license and source for the first time.

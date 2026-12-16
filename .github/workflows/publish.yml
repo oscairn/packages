@@ -21,7 +21,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "a65b38d1e21a4a883702c489d87c1294ac43264e" # one commit of it on its main (the merge of oscairn/oscairn#378) for every job: oscairn-sign with plugin-package --opens-state-from and --sound-changes and verify's check of the claim, oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
+  OSCAIRN_COMMIT: "e17b016aa6d60b54f7e17faa83cf771f50893988" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050)
 
 jobs:
   publish:
@@ -74,6 +74,7 @@ jobs:
         with:
           repository: ${{ env.OSCAIRN_REPOSITORY }}
           commit: ${{ env.OSCAIRN_COMMIT }}
+          targets: oscairn_package_sign
           cache: "false" # built here, never restored: this job holds the index key, and other jobs in a run could have written that cache
 
       - name: Restore fetched archives and their pieces
@@ -103,7 +104,7 @@ jobs:
         # them into $RUNNER_TEMP/exports (RFC 0031).
         run: >
           python3 -I scripts/build-index.py
-          --oscairn-sign "${{ steps.tools.outputs.path }}"
+          --oscairn-sign "${{ steps.tools.outputs.v4-path }}"
           --cache "$RUNNER_TEMP/cache" --out site --exports "$RUNNER_TEMP/exports"
           --previous .previous --previous-site .published
           --serial "$(git rev-list --count HEAD)"
@@ -111,7 +112,7 @@ jobs:
       - name: Sign the root with the index key
         env:
           OSCAIRN_INDEX_KEY: ${{ secrets.OSCAIRN_INDEX_KEY }}
-          SIGN: ${{ steps.tools.outputs.path }}
+          SIGN: ${{ steps.tools.outputs.v4-path }}
         run: |
           umask 077
           printf '%s\n' "$OSCAIRN_INDEX_KEY" > "$RUNNER_TEMP/index.key"

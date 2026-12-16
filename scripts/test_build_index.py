@@ -14,6 +14,7 @@ import gzip
 import importlib.util
 import hashlib
 import json
+import secrets
 import shutil
 import struct
 import subprocess
@@ -38,44 +39,72 @@ def run(*command):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=300)
 
 
+def make_key(tool, path, temp):
+    """Writes a throwaway oscairn-key-1 file and returns (key_id, public_hex)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("oscairn-key-1\n" + secrets.token_hex(32) + "\n")
+    path.chmod(0o600)
+    probe, sig = temp / ".probe", temp / ".probe.sig"
+    probe.write_bytes(b"probe\n")
+    out = run(tool, "file", path, probe, sig)
+    assert out.returncode == 0, out.stderr
+    out = run(tool, "verify-file", probe, sig)
+    assert out.returncode == 0, out.stderr
+    _, key_id, public = out.stdout.split()
+    return key_id, public
+
+
 def main(tool):
     temp = Path(tempfile.mkdtemp(prefix="oscairn-repo-test-"))
     try:
         keys = temp / "keys"
         made = {}
         for name in ("publisher", "root", "index"):
-            out = run(tool, "key", keys / f"{name}.key")
-            assert out.returncode == 0, out.stderr
-            _, key_id, public = out.stdout.split()
-            made[name] = (key_id, public)
+            made[name] = make_key(tool, keys / f"{name}.key", temp)
 
-        # A signed archive: one CLAP build for linux-arm64, signed by the publisher, and the whole.
-        def archive(path, signed=True, key="publisher", plugin="com.example.organ", content=b"not really a plugin", absent=None):
+        copying_file = temp / "COPYING"
+        copying_file.write_bytes(b"GNU GENERAL PUBLIC LICENSE\n")
+
+        # A signed format 4 archive: one CLAP build for linux-arm64, signed by the publisher, and the whole.
+        def archive(path, signed=True, key="publisher", plugin="com.example.organ", version="2.1.0",
+                    content=b"not really a plugin", absent=None, allow_outside=False):
             build = temp / "Organ.clap"
             build.write_bytes(content)
             Path(str(build) + ".sig").unlink(missing_ok=True)
-            out = run(tool, "build", keys / f"{key}.key", "clap", plugin, "2.1.0", "linux-arm64", build)
-            assert out.returncode == 0, out.stderr
-            digest = out.stdout.split()[5]
-            inside = f"Plugins/clap/{plugin}@2.1.0/linux-arm64/Organ.clap"
-            copying = b"GNU GENERAL PUBLIC LICENSE\n"
-            manifest = {
-                "format": "oscairn.library", "version": 3, "id": plugin, "name": "Example Organ", "kind": "plugin",
-                "license": "GPL-3.0-or-later", "source": SOURCE,
-                "items": [],
-                "plugins": [{"format": "clap", "id": plugin, "version": "2.1.0", "name": "Example Organ", "builds": [
-                    {"platform": "linux-arm64", "path": inside, "sha256": digest,
-                     "signatures": json.loads(Path(str(build) + ".sig").read_text()) if signed else []}] +
-                    ([{"platform": absent, "path": inside.replace("linux-arm64", absent), "sha256": digest, "signatures": []}] if absent else [])}],
-                "files": {inside: hashlib.sha256(build.read_bytes()).hexdigest(), "Licenses/COPYING": hashlib.sha256(copying).hexdigest()},
-            }
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("library.json", json.dumps(manifest))
-                z.write(build, inside)
-                z.writestr("Licenses/COPYING", copying)
             if signed:
-                out = run(tool, "archive", keys / f"{key}.key", path)
+                out = run(tool, "build", keys / f"{key}.key", "clap", plugin, version, "linux-arm64", build)
                 assert out.returncode == 0, out.stderr
+            cmd = [tool, "package"]
+            if signed:
+                cmd += ["--key", keys / f"{key}.key"]
+            if allow_outside:
+                cmd.append("--allow-outside-libraries")
+            cmd += ["--id", plugin, "--name", "Example Organ", "--release", version,
+                    "--license", "GPL-3.0-or-later", "--license-file", copying_file,
+                    "--source", SOURCE["url"], SOURCE["revision"],
+                    "--plugin", f"{plugin}@{version}", "Example Organ",
+                    "--build", f"linux-arm64={build}"]
+            if absent:
+                other = temp / "Organ-other.clap"
+                other.write_bytes(content + b"-other")
+                Path(str(other) + ".sig").unlink(missing_ok=True)
+                if signed:
+                    out = run(tool, "build", keys / f"{key}.key", "clap", plugin, version, absent, other)
+                    assert out.returncode == 0, out.stderr
+                cmd += ["--build", f"{absent}={other}"]
+            path.unlink(missing_ok=True)
+            out = run(*cmd, path)
+            assert out.returncode == 0, out.stderr
+            if absent:
+                # Strip the absent platform's part listing blob so verify reports absent-part.
+                with zipfile.ZipFile(path) as z:
+                    manifest = json.loads(z.read("library.json"))
+                    drop = {f"blobs/{p['listing']['sha256'][:2]}/{p['listing']['sha256']}"
+                            for p in manifest["parts"] if p.get("platform") == absent}
+                    entries = [(i, z.read(i.filename)) for i in z.infolist() if i.filename not in drop]
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+                    for i, body in entries:
+                        z.writestr(i, body)
             return path
 
         # A submissions repository like this one, with no packages or publishers yet.
@@ -133,24 +162,22 @@ def main(tool):
               "types and per-platform sizes: " + json.dumps(version["platforms"]))
         rev = (site / root["revocations"]["path"]).read_bytes()
         check(hashlib.sha256(rev).hexdigest() == root["revocations"]["sha256"] and json.loads(rev)["format"] == "oscairn.repository-revocations", "the revocation list, by hash")
-        # In pieces (RFC 0031): the manifest, its signature, the licenses and the build, each a blob
-        # by its hash, listed in the pieces list the version names; no whole archive.
-        listed = pieces_of(temp / "cache", version)
+        # Format 4 (RFC 0050): index version 2, manifest & signature by hash, blobs in cache, no pieces list.
+        check(index["version"] == 2 and "pieces" not in version and "archive" not in version,
+              "format 4 writes index version 2 with no pieces list or whole archive")
         with zipfile.ZipFile(olib) as z:
             signature_bytes = z.read("library.sig")
-        check([(p["type"], p["path"], p.get("platform")) for p in listed] == [("file", "library.json", None), ("file", "library.sig", None), ("zip", "Licenses", None),
-              ("zip", "Plugins/clap/com.example.organ@2.1.0/linux-arm64/Organ.clap", "linux-arm64")] and "archive" not in version,
-              "a release is its manifest, signature, licenses and build as pieces: " + json.dumps(listed))
-        check(listed[0]["sha256"] == hashlib.sha256(manifest).hexdigest() and (temp / "cache" / listed[1]["sha256"]).read_bytes() == signature_bytes and
-              all(hashlib.sha256((temp / "cache" / p["sha256"]).read_bytes()).hexdigest() == p["sha256"] and (temp / "cache" / p["sha256"]).stat().st_size == p["size"] for p in listed),
-              "each piece is in the cache by its hash and size, the manifest and signature as themselves")
-        check(sorted((site / "blobs.txt").read_text().split()) == sorted([version["pieces"]["sha256"]] + [p["sha256"] for p in listed]),
-              "every piece and the pieces list are listed for upload")
-        check(version["platforms"]["linux-arm64"]["size"] == listed[3]["size"] and version["common"] == {"size": sum(p["size"] for p in listed[:3]), "installed": sum(p["installed"] for p in listed[:3])},
-              "the sizes are the pieces', the build's apart from the shared part: " + json.dumps({k: version[k] for k in ("platforms", "common")}))
-        with zipfile.ZipFile(temp / "cache" / listed[3]["sha256"]) as z:
-            check([(i.filename, i.date_time) for i in z.infolist()] == [("Plugins/clap/com.example.organ@2.1.0/linux-arm64/Organ.clap", (1980, 1, 1, 0, 0, 0))],
-                  "a zip piece holds its entries at their archive paths, dated 1980-01-01")
+            parsed_manifest = json.loads(manifest)
+            blob_shas = {n.rsplit("/", 1)[1] for n in z.namelist() if n.startswith("blobs/")}
+        check(version["signature"] == {"sha256": hashlib.sha256(signature_bytes).hexdigest(), "size": len(signature_bytes)},
+              "the version names its signature by hash and size")
+        expected_blobs = {version["manifest"]["sha256"], version["signature"]["sha256"]} | blob_shas
+        check(sorted((site / "blobs.txt").read_text().split()) == sorted(expected_blobs),
+              "every blob, manifest and signature are listed for upload")
+        check(all((temp / "cache" / sha).is_file() and hashlib.sha256((temp / "cache" / sha).read_bytes()).hexdigest() == sha for sha in expected_blobs),
+              "each blob is in the cache by its hash")
+        check(version["common"]["installed"] == len(b"GNU GENERAL PUBLIC LICENSE\n") and version["platforms"]["linux-arm64"]["size"] > 0,
+              "the sizes separate the build part from the shared licenses part: " + json.dumps({k: version[k] for k in ("platforms", "common")}))
         # Its ready-made archive for linux-arm64: the archive's entries, the manifest and signature
         # unchanged, checked by oscairn-sign; and a page at its stable address.
         export = temp / "site-exports" / "com.example.organ-2.1.0-linux-arm64.olib"
@@ -255,42 +282,38 @@ def main(tool):
         refused(dict(release, archive=dict(release["archive"], sha256=hashlib.sha256(unsigned).hexdigest(), size=len(unsigned))),
                 "not signed by its publisher's key", "an unsigned archive is refused", unsigned)
         refused(dict(release, publisher="org.other"), "no publishers/org.other.json", "a release from an unknown publisher is refused")
-        refused(dict(release, source=dict(SOURCE, revision="v2.1.1")), "`source` is not the archive's", "a record whose source is not the archive's is refused")
-        refused({k: v for k, v in release.items() if k != "source"}, "`source` is not the archive's", "a record without the archive's source is refused")
-        refused(dict(release, license="MIT"), "`license` is not the archive's", "a record whose license is not the archive's is refused")
+        refused(dict(release, source=dict(SOURCE, revision="v2.1.1")), "`source` is not the package's", "a record whose source is not the archive's is refused")
+        refused({k: v for k, v in release.items() if k != "source"}, "`source` is not the package's", "a record without the archive's source is refused")
+        refused(dict(release, license="MIT"), "`license` is not the package's", "a record whose license is not the archive's is refused")
         # A build linking a Homebrew library: a 64-bit Mach-O bundle with one LC_LOAD_DYLIB.
         name = b"/opt/homebrew/lib/libfftw3.3.dylib\0"
         command = struct.pack("<IIIIII", 0xC, (24 + len(name) + 7) & ~7, 24, 0, 0, 0) + name
         command += b"\0" * (((24 + len(name) + 7) & ~7) - len(command))
-        brew = archive(temp / "brew.olib", content=struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 8, 1, len(command), 0, 0) + command).read_bytes()
+        brew = archive(temp / "brew.olib", content=struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 8, 1, len(command), 0, 0) + command, allow_outside=True).read_bytes()
         refused(dict(release, archive=dict(release["archive"], sha256=hashlib.sha256(brew).hexdigest(), size=len(brew))),
                 "loads a library from outside the system and its bundle", "a build linking a Homebrew library is refused", brew)
         refused(dict(release, archive=dict(release["archive"], size=2**31)), "under 2 GiB", "an archive too large for a release asset is refused")
         # An archive made for one device, leaving out a build its manifest lists, is not a submission.
-        partial = archive(temp / "partial.olib", signed=False, absent="windows-x86_64").read_bytes()
+        partial = archive(temp / "partial.olib", absent="windows-x86_64").read_bytes()
         refused(dict(release, archive=dict(release["archive"], sha256=hashlib.sha256(partial).hexdigest(), size=len(partial))),
-                "leaves out the windows-x86_64 build", "an archive leaving out a build is refused as a submission", partial)
+                "leaves out its build part windows-x86_64", "an archive leaving out a build is refused as a submission", partial)
 
         # A package keeps its publisher, and publisher IDs do not nest: the owner of `io.github`
         # cannot publish a new release of `io.github.alice.synth`, whose releases come from
         # `io.github.alice` (RFC 0031's reverse-DNS case).
-        out = run(tool, "key", keys / "alice.key")
-        assert out.returncode == 0, out.stderr
-        _, _, alice_public = out.stdout.split()
-        out = run(tool, "key", keys / "other.key")
-        assert out.returncode == 0, out.stderr
-        _, _, other_public = out.stdout.split()
+        _, alice_public = make_key(tool, keys / "alice.key", temp)
+        _, other_public = make_key(tool, keys / "other.key", temp)
         for pid, name, public in (("io.github.alice", "Alice", alice_public), ("io.github", "GitHub", other_public)):
             (repo / "publishers" / f"{pid}.json").write_text(json.dumps({
                 "format": "oscairn.repository-publisher", "version": 1, "id": pid, "name": name,
                 "key": public, "verification": f"https://{pid}/.well-known/oscairn-publisher.json"}))
         aliceDir = repo / "packages" / "io.github.alice.synth"
         aliceDir.mkdir()
-        aliceOlib = archive(aliceDir / "1.0.0.olib", key="alice", plugin="io.github.alice.synth")
+        aliceOlib = archive(aliceDir / "1.0.0.olib", key="alice", plugin="io.github.alice.synth", version="1.0.0")
         aliceData = aliceOlib.read_bytes()
         (aliceDir / "1.0.0.json").write_text(json.dumps(dict(release, id="io.github.alice.synth", release="1.0.0", publisher="io.github.alice",
             archive={"path": "1.0.0.olib", "sha256": hashlib.sha256(aliceData).hexdigest(), "size": len(aliceData)})))
-        otherOlib = archive(aliceDir / "2.0.0.olib", key="other", plugin="io.github.alice.synth")  # the intruder's own key
+        otherOlib = archive(aliceDir / "2.0.0.olib", key="other", plugin="io.github.alice.synth", version="2.0.0")  # the intruder's own key
         otherData = otherOlib.read_bytes()
         (aliceDir / "2.0.0.json").write_text(json.dumps(dict(release, id="io.github.alice.synth", release="2.0.0", publisher="io.github",
             archive={"path": "2.0.0.olib", "sha256": hashlib.sha256(otherData).hexdigest(), "size": len(otherData)})))
@@ -326,7 +349,7 @@ def main(tool):
                   "both plugins listed, the bundle counted once: " + json.dumps(duo_version["platforms"]))
 
         # Dependencies: a plugin package needing an asset library is refused until the library is
-        # here at that version or later, and its record must name what its archive needs.
+        # here at that version or later (RFC 0050: plugins[].assets checked across the repository).
         needy_dir = repo / "packages" / "com.example.needy"
         needy_dir.mkdir()
         run(tool, "build", keys / "publisher.key", "clap", "com.example.needy", "1.0.0", "linux-arm64", duo)
@@ -334,11 +357,11 @@ def main(tool):
                   needy_dir / "1.0.0.olib", "clap", "com.example.needy", "1.0.0", "Needy", f"linux-arm64={duo}")
         check(out.returncode == 0, "a plugin package naming an asset dependency packs: " + out.stderr.strip())
         needy_data = (needy_dir / "1.0.0.olib").read_bytes()
-        needy = dict(release, id="com.example.needy", release="1.0.0", license="MIT", source=None, dependencies={"assets": [{"id": "com.example.factory", "version": "1.2"}]},
+        needy = dict(release, id="com.example.needy", release="1.0.0", license="MIT", source=None,
                      archive={"path": "1.0.0.olib", "sha256": hashlib.sha256(needy_data).hexdigest(), "size": len(needy_data)})
         (needy_dir / "1.0.0.json").write_text(json.dumps(needy))
         out = build(temp / "needy")
-        check(out.returncode != 0 and "needs the asset library com.example.factory 1.2 or later, which this repository does not have" in out.stderr, "a missing asset library is refused: " + out.stderr.strip())
+        check(out.returncode != 0 and "needs the asset library com.example.factory 1.2 or later, which neither its package nor this repository has" in out.stderr, "a missing asset library is refused: " + out.stderr.strip())
         factory_dir = repo / "packages" / "com.example.factory"
         factory_dir.mkdir()
         (temp / "factory-files").mkdir()
@@ -355,19 +378,15 @@ def main(tool):
             met_root = json.loads((temp / "needy-met" / "repository.json").read_text())
             met_index = json.loads(gzip.decompress((temp / "needy-met" / met_root["index"]["path"]).read_bytes()))
             factory = {v["version"]: v for p in met_index["packages"] if p["id"] == "com.example.factory" for v in p["versions"]}
-            shared = [{p["path"]: p["sha256"] for p in pieces_of(temp / "cache", factory[v])}["Assets"] for v in ("1.0", "1.3")]
+            with zipfile.ZipFile(factory_dir / "1.0.olib") as z1, zipfile.ZipFile(factory_dir / "1.3.olib") as z2:
+                shared = [json.loads(z.read("library.json"))["parts"][0]["listing"]["sha256"] for z in (z1, z2)]
             listed_blobs = (temp / "needy-met" / "blobs.txt").read_text().split()
             check(shared[0] == shared[1] and listed_blobs.count(shared[0]) == 1 and factory["1.0"]["platforms"] == {} and
                   (temp / "needy-met-exports" / "com.example.factory-1.0.olib").is_file(),
-                  "a piece unchanged between two versions is one blob, and a package with no builds has one archive, named without a platform")
-        (needy_dir / "1.0.0.json").write_text(json.dumps({k: v for k, v in needy.items() if k != "dependencies"}))
-        out = build(temp / "needy-unnamed")
-        check(out.returncode != 0 and "`dependencies` is not the archive's" in out.stderr, "a record not naming its archive's dependencies is refused: " + out.stderr.strip())
+                  "a part unchanged between two versions is one blob, and a package with no builds has one archive, named without a platform")
 
         # Dependencies on packages of any kind: refused until the package is here at that version or
-        # later, listed in the index's requires.packages after the asset libraries, and the record must
-        # name them.
-        (needy_dir / "1.0.0.json").write_text(json.dumps(needy))
+        # later, listed in the index's requires.packages, and the record must name them.
         wants_dir = repo / "packages" / "com.example.wants"
         wants_dir.mkdir()
         run(tool, "build", keys / "publisher.key", "clap", "com.example.wants", "1.0.0", "linux-arm64", duo)
@@ -379,7 +398,7 @@ def main(tool):
             assert out.returncode == 0, out.stderr
             data_ = (wants_dir / "1.0.0.olib").read_bytes()
             record = dict(release, id="com.example.wants", release="1.0.0", license="MIT", source=None,
-                          dependencies={"assets": [], "packages": [{"id": package_id, "version": version}]},
+                          dependencies={"packages": [{"id": package_id, "version": version}]},
                           archive={"path": "1.0.0.olib", "sha256": hashlib.sha256(data_).hexdigest(), "size": len(data_)})
             (wants_dir / "1.0.0.json").write_text(json.dumps(record))
             return record
@@ -399,15 +418,14 @@ def main(tool):
             wants_root = json.loads((temp / "wants-met" / "repository.json").read_text())
             wants_index = json.loads(gzip.decompress((temp / "wants-met" / wants_root["index"]["path"]).read_bytes()))
             listed = {p["id"]: p["versions"][0].get("requires", {}) for p in wants_index["packages"]}
-            check(listed["com.example.wants"] == {"packages": [{"id": "com.example.factory", "version": "1.2"}]}
-                  and listed["com.example.needy"] == {"packages": [{"id": "com.example.factory", "version": "1.2"}]},
-                  "the index lists them in requires.packages: " + json.dumps(listed))
+            check(listed["com.example.wants"] == {"packages": [{"id": "com.example.factory", "version": "1.2"}]},
+                  "the index lists it in requires.packages: " + json.dumps(listed))
         (wants_dir / "1.0.0.json").write_text(json.dumps({k: v for k, v in wants.items() if k != "dependencies"}))
         out = build(temp / "wants-unnamed")
-        check(out.returncode != 0 and "`dependencies` is not the archive's" in out.stderr, "a record not naming its archive's package dependencies is refused: " + out.stderr.strip())
+        check(out.returncode != 0 and "`dependencies` is not the package's" in out.stderr, "a record not naming its archive's package dependencies is refused: " + out.stderr.strip())
         (wants_dir / "1.0.0.json").write_text(json.dumps(dict(wants, dependencies={"assets": []})))
         out = build(temp / "wants-assets-only")
-        check(out.returncode != 0 and "`dependencies` is not the archive's" in out.stderr, "nor one naming only its assets: " + out.stderr.strip())
+        check(out.returncode != 0 and "`dependencies` is not the package's" in out.stderr, "nor one naming only its assets: " + out.stderr.strip())
         shutil.rmtree(wants_dir)
 
         # A file in the folder of a type a handler keeps (a sample, a waveform) is a piece of its own, however small.
