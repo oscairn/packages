@@ -139,6 +139,59 @@ class Format4ImportTests(unittest.TestCase):
             "out/org.oscairn.organ-1.0.0.olib",
         ])
 
+    def test_old_init_library_extracts_format4_embedded_part(self):
+        sample = b"SAMPLE-DATA"
+        pack_bytes = make_zip({"Samples/s.osp": sample})
+        pack_sha = hashlib.sha256(pack_bytes).hexdigest()
+        listing = {
+            "format": "oscairn.part",
+            "version": 1,
+            "files": [{"path": "Samples/s.osp", "sha256": hashlib.sha256(sample).hexdigest(), "size": len(sample), "pack": 0}],
+            "packs": [{"sha256": pack_sha, "size": len(pack_bytes)}],
+        }
+        listing_bytes = json.dumps(listing).encode()
+        listing_sha = hashlib.sha256(listing_bytes).hexdigest()
+        manifest = {
+            "format": "oscairn.package",
+            "version": 4,
+            "id": "org.oscairn.sampler",
+            "name": "Oscairn Sampler",
+            "release": "0.10.3",
+            "license": "AGPL-3.0-or-later",
+            "source": {"url": "https://github.com/oscairn/sampler", "revision": "a" * 40},
+            "plugins": [],
+            "parts": [{
+                "kind": "library",
+                "role": "required",
+                "id": "org.oscairn.sampler.init",
+                "version": "0.10.3",
+                "name": "Sampler Init",
+                "license": "CC0-1.0",
+                "listing": {"sha256": listing_sha, "size": len(listing_bytes)},
+                "items": [{"kind": "sound", "id": "abc123", "name": "Init", "path": "Sounds/Init abc123.osound"}],
+            }],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            olib = td / "0.10.3.olib"
+            olib.write_bytes(make_zip({
+                "library.json": json.dumps(manifest).encode(),
+                f"blobs/{listing_sha[:2]}/{listing_sha}": listing_bytes,
+                f"blobs/{pack_sha[:2]}/{pack_sha}": pack_bytes,
+            }))
+            result = self.imp.old_init_library(td, "org.oscairn.sampler", "0.10.3", olib=olib, dest=td / "out")
+            self.assertIsNotNone(result)
+            out_olib, sound_id = result
+            self.assertEqual(sound_id, "abc123")
+            with zipfile.ZipFile(out_olib) as oz:
+                lib = json.loads(oz.read("library.json"))
+                self.assertEqual(lib["version"], 3)
+                self.assertEqual(lib["id"], "org.oscairn.sampler.init")
+                self.assertEqual(lib["license"], "CC0-1.0")
+                self.assertEqual(oz.read("Samples/s.osp"), sample)
+                self.assertEqual(lib["files"]["Samples/s.osp"], hashlib.sha256(sample).hexdigest())
+            self.assertIsNone(self.imp.old_init_library(td, "org.oscairn.other", "0.10.3", olib=olib, dest=td / "out2"))
+
 
 if __name__ == "__main__":
     unittest.main()
