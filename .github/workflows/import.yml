@@ -34,7 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "e17b016aa6d60b54f7e17faa83cf771f50893988" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050), oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
+  OSCAIRN_COMMIT: "5363d51df503175ab21537708cd9630f93a1c3b9" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050), oscairn-plugin-check --state-from with --state, --asset, --library and --sound, and the rest of what each job needs
 
 jobs:
   verify:

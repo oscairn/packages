@@ -1208,6 +1208,119 @@ def main(tool, plugin_check=None):
         refused4("unknown key in plugins[].assets", "the manifest is not valid",
                  plugin_assets=[{"id": "org.oscairn.arpeggiator.phrases", "version": "1.0.0", "extra": 1}])
 
+        # Format 4 layouts.zip (RFC 0048, RFC 0050): verified, extracted to Layouts/, compared byte-for-byte,
+        # staged beside the build for plugin-check (as a real directory, not a symlink), packed via --layouts,
+        # and verified end-to-end with oscairn-sign verify and build-index.py --check.
+        layout_json = b'{"format":"oscairn.layout","version":1}\n'
+        widget_slint = b'export component Foo inherits Rectangle {}\n'
+        layouts_zip = zip_bytes({"test.json": layout_json, "widgets/foo.slint": widget_slint})
+        good_layouts = {"file": "layouts.zip", "sha256": hashlib.sha256(layouts_zip).hexdigest(), "size": len(layouts_zip)}
+
+        def with_layouts(obj=None, data=layouts_zip):
+            def apply(m):
+                if data is not None:
+                    (served / "layouts.zip").write_bytes(data)
+                if obj is not None:
+                    m["layouts"] = obj
+            return apply
+
+        release(change=with_layouts(good_layouts))
+        lay_cand, result = verify()
+        lay_plan = json.loads((lay_cand / "plan.json").read_bytes()) if result.returncode == 0 else {}
+        check(result.returncode == 0
+              and (lay_cand / "Layouts" / "test.json").read_bytes() == layout_json
+              and (lay_cand / "Layouts" / "widgets" / "foo.slint").read_bytes() == widget_slint
+              and lay_plan.get("layouts") == "Layouts",
+              "a release with layouts.zip verifies and extracts Layouts/: " + result.stdout + result.stderr)
+        lay_cmds = module.commands(lay_plan, "/k", "/sign") if result.returncode == 0 else []
+        lay_pkg_cmd = lay_cmds[-1] if lay_cmds else []
+        check("--layouts" in lay_pkg_cmd and lay_pkg_cmd[lay_pkg_cmd.index("--layouts"):lay_pkg_cmd.index("--layouts") + 2] == ["--layouts", "Layouts"],
+              "oscairn-sign package command includes --layouts Layouts: " + json.dumps(lay_pkg_cmd))
+        check("--layouts Layouts" in ((lay_cand / "sign.sh").read_text() if result.returncode == 0 else ""),
+              "sign.sh includes --layouts Layouts")
+
+        lay_rederived, result = verify()
+        check(result.returncode == 0, "rederived layouts candidate verifies: " + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", lay_cand, "--rederived", lay_rederived)
+        check(result.returncode == 0, "compare passes on matching layouts candidate: " + result.stderr)
+
+        lay_stub = temp / "stub-layout-check"
+        lay_report = temp / "stub-layout-report.json"
+        lay_stub.write_text(
+            f"#!{sys.executable}\n"
+            "import json, pathlib, sys\n"
+            "b = pathlib.Path(sys.argv[1])\n"
+            "l = b.parent / 'Layouts'\n"
+            f"pathlib.Path({str(lay_report)!r}).write_text(json.dumps({{\n"
+            "    'exists': l.is_dir(), 'is_symlink': l.is_symlink(),\n"
+            "    'json': (l / 'test.json').read_text() if (l / 'test.json').is_file() else None,\n"
+            "    'slint': (l / 'widgets' / 'foo.slint').read_text() if (l / 'widgets' / 'foo.slint').is_file() else None,\n"
+            "}))\n"
+            "print('a note effect: notes out')\n"
+        )
+        lay_stub.chmod(0o755)
+        result = run(sys.executable, "-I", SCRIPT, "plugin-check", "--candidate", lay_cand, "--platform", "macos-arm64", "--plugin-check", lay_stub)
+        rep = json.loads(lay_report.read_text()) if lay_report.exists() else {}
+        check(result.returncode == 0 and rep == {"exists": True, "is_symlink": False, "json": layout_json.decode(), "slint": widget_slint.decode()},
+              "plugin-check stages Layouts/ beside the build as a real directory: " + json.dumps(rep) + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", lay_cand, "--rederived", lay_rederived)
+        check(result.returncode == 0, "plugin-check leaves layouts candidate clean for compare: " + result.stderr)
+
+        # Tampering with a file inside Layouts/ is caught by compare.
+        lay_tampered = temp / "lay-tampered"
+        shutil.copytree(lay_cand, lay_tampered)
+        (lay_tampered / "Layouts" / "test.json").write_bytes(b'{"tampered":true}\n')
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", lay_tampered, "--rederived", lay_rederived)
+        check(result.returncode == 1 and "Layouts/test.json" in result.stderr,
+              "compare refuses a modified file under Layouts/: " + result.stderr)
+
+        if v4_tool:
+            result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", lay_cand, "--key", temp / "keys" / "test.key", "--oscairn-sign", v4_tool)
+            check(result.returncode == 0, "layouts candidate signs with Rust oscairn-sign package --layouts: " + result.stdout + result.stderr)
+            lay_olib = lay_cand / lay_plan["archive"]
+            result = run(v4_tool, "verify", lay_olib)
+            check(result.returncode == 0 and f"archive org.oscairn.arpeggiator {test_id}" in result.stdout,
+                  "layouts .olib passes oscairn-sign verify: " + result.stdout + result.stderr)
+            with zipfile.ZipFile(lay_olib) as z:
+                lm = json.loads(z.read("library.json"))
+                build_part = next(p for p in lm["parts"] if p["kind"] == "build")
+                lsha = build_part["listing"]["sha256"]
+                listed_paths = {e["path"] for e in json.loads(z.read(f"blobs/{lsha[:2]}/{lsha}"))["files"]}
+            check("Layouts/test.json" in listed_paths and "Layouts/widgets/foo.slint" in listed_paths,
+                  "layouts .olib build part listing includes Layouts/ files: " + json.dumps(sorted(listed_paths)))
+            lay_pkgs = temp / "packages-layouts"
+            shutil.copytree(packages, lay_pkgs)
+            result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", lay_cand, "--oscairn-sign", v4_tool, "--packages", lay_pkgs)
+            check(result.returncode == 0, "layouts release records: " + result.stdout + result.stderr)
+            lay_checked = temp / "checked-layouts"
+            (lay_checked / "packages" / "org.oscairn.arpeggiator").mkdir(parents=True)
+            shutil.copytree(packages / "publishers", lay_checked / "publishers")
+            shutil.copy(REPO / "repository-config.json", lay_checked)
+            shutil.copy(REPO / "revoked.json", lay_checked)
+            for f in ("0.1.5.json", "0.1.5.olib"):
+                shutil.copy(lay_pkgs / "packages" / "org.oscairn.arpeggiator" / f, lay_checked / "packages" / "org.oscairn.arpeggiator")
+            result = run(sys.executable, "-I", HERE / "build-index.py", "--check", "--oscairn-sign", v4_tool, "--repo", lay_checked,
+                         "--cache", temp / "cache-layouts", "--out", temp / "site-layouts", "--serial", "0")
+            check(result.returncode == 0, "build-index.py --check passes the layouts release: " + result.stdout + result.stderr)
+
+        for case, obj, data, wanted in (
+                ("wrong layouts filename", dict(good_layouts, file="other.zip"), layouts_zip, "the manifest is not valid"),
+                ("unknown key in layouts", dict(good_layouts, extra=1), layouts_zip, "the manifest is not valid"),
+                ("wrong layouts sha256", dict(good_layouts, sha256="0" * 64), layouts_zip, "not the size and SHA-256"),
+                ("wrong layouts size", dict(good_layouts, size=len(layouts_zip) + 1), layouts_zip, "not the size and SHA-256"),
+                ("symlink in layouts.zip", None, zip_bytes({"link": b"/etc/passwd"}, symlink="link"), "is a symbolic link"),
+                ("executable bit in layouts.zip", None, zip_bytes({"run": b"text"}, executable="run"), "nothing executable"),
+                ("ELF executable in layouts.zip", None, zip_bytes({"bin": b"\x7fELF" + bytes(32)}), "is an executable file"),
+                ("script shebang in layouts.zip", None, zip_bytes({"run.sh": b"#!/bin/sh\n"}), "is an executable file"),
+                ("path traversal in layouts.zip", None, zip_bytes({"../evil.json": b"x"}), "climbs out"),
+                ("empty layouts.zip", None, zip_bytes({}), "has no files"),
+                ("corrupt layouts.zip", None, b"not a zip", "is not a zip archive")):
+            spec = obj if obj is not None else {"file": "layouts.zip", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+            release(change=with_layouts(spec, data))
+            cand, res = verify()
+            check(res.returncode == 1 and wanted in res.stderr and not (cand / "plan.json").exists(),
+                  f"layouts: {case} is refused: " + res.stderr.strip()[-300:])
+
         server.shutdown()
     finally:
         shutil.rmtree(temp, ignore_errors=True)

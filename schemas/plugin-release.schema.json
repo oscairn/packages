@@ -197,6 +197,17 @@
         "sound": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,255}$" }
       }
     },
+    "layouts": {
+      "description": "Optional layout files shipped as a zip archive of paths relative to Layouts/, packed beside each build via `oscairn-sign package --layouts` (oscairn RFC 0048, RFC 0050)",
+      "type": "object",
+      "required": ["file", "sha256", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "const": "layouts.zip" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 1, "maximum": 1992294400 }
+      }
+    },
     "clap": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
     "oscairnClap": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" }
   }
