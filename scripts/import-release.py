@@ -822,6 +822,8 @@ def commands(plan, key, tool):
         package += ["--plugin", f"{p['id']}@{p['version']}", p["name"]]
     for b in plan["builds"]:
         package += ["--build", f"{b['platform']}={b['path']}"]
+    if plan.get("layouts"):
+        package += ["--layouts", plan["layouts"]]
     for p in plan["plugins"]:  # the publisher's claim, checked by claim_problems in verify
         if "opensStateFrom" in p:
             package += ["--opens-state-from", p["id"], p["opensStateFrom"]]
@@ -1062,6 +1064,13 @@ def verify(args):
         if init["library"]["file"] in seen_files:
             problems.append(f"init.library.file {init['library']['file']} is also another file of the release")
         seen_files.add(init["library"]["file"])
+    layouts = manifest.get("layouts")
+    if layouts:
+        if layouts["file"] != "layouts.zip":
+            problems.append(f"layouts.file {layouts['file']} must be layouts.zip")
+        if layouts["file"] in seen_files:
+            problems.append(f"layouts file {layouts['file']} is also another file of the release")
+        seen_files.add(layouts["file"])
     for kind, parts in (("assets", assets), ("examples", examples)):
         for part in parts:
             if part["file"] in seen_files:
@@ -1114,6 +1123,15 @@ def verify(args):
                     continue
                 found = part_zip_problems(zip_path, kind, dest=out / kind / part["id"])
                 problems += [f"{part['file']} ({kind[:-1]} part {part['id']}) {p}" for p in found]
+    if layouts:
+        with tempfile.TemporaryDirectory() as ztemp:
+            zip_path = Path(ztemp) / layouts["file"]
+            download(base + layouts["file"], zip_path, layouts["size"])
+            if zip_path.stat().st_size != layouts["size"] or sha256_file(zip_path) != layouts["sha256"]:
+                problems.append(f"{layouts['file']} (layouts) is not the size and SHA-256 the manifest gives")
+            else:
+                found = part_zip_problems(zip_path, "layouts", dest=out / "Layouts")
+                problems += [f"{layouts['file']} (layouts) {p}" for p in found]
     fetch_licenses(base, out, manifest, problems)
 
     # The license, against the package's last release.
@@ -1152,6 +1170,7 @@ def verify(args):
                           **({"license": e["license"]} if "license" in e else {})} for e in examples]} if examples else {}),
         **({"init": {"library": f"init/{init['library']['file']}", "sound": init["sound"]}} if init else {}),
         **({"initPart": init_part} if init_part else {}),
+        **({"layouts": "Layouts"} if layouts else {}),
         "plugins": manifest["plugins"],
         "builds": [{"platform": b["platform"], "path": f"builds/{b['platform']}/{b['file']}"} for b in builds],
         "notImported": left_out,
@@ -1179,19 +1198,31 @@ def plugin_check(args):
     build = next((b for b in plan["builds"] if b["platform"] == args.platform), None)
     if build is None:
         raise Refused(f"no {args.platform} build")
+    build_path = candidate / build["path"]
+    layouts_dir = candidate / plan["layouts"] if plan.get("layouts") else None
     problems = []
-    for p in plan["plugins"]:
-        # A fresh process for each, with a time limit; the runner (or your machine) bounds its memory.
-        command = [args.plugin_check, str(candidate / build["path"]), p["id"], "synth" if p["kind"] == "synth" else "effect"]
-        if plan.get("init"):  # an instrument that needs content: the init library's Sound makes its part
-            command += ["--library", str(candidate / plan["init"]["library"]), "--sound", plan["init"]["sound"]]
-        run = subprocess.run(command, capture_output=True, text=True, timeout=PLUGIN_CHECK_SECONDS)
-        print(run.stdout + run.stderr)
-        noted = "a note effect:" in run.stdout
-        if run.returncode != 0:
-            problems.append(f"oscairn-plugin-check refuses {p['id']} on {args.platform}")
-        elif noted != (p["kind"] == "note-effect"):
-            problems.append(f"{p['id']} is {'a' if noted else 'not a'} note effect to oscairn-plugin-check, and its kind is {p['kind']}")
+    with tempfile.TemporaryDirectory() as stage_dir:
+        if layouts_dir is not None and layouts_dir.is_dir():
+            stage = Path(stage_dir)
+            staged_build = stage / build_path.name
+            if build_path.is_dir():
+                shutil.copytree(build_path, staged_build)
+            else:
+                shutil.copy2(build_path, staged_build)
+            shutil.copytree(layouts_dir, stage / "Layouts")
+            build_path = staged_build
+        for p in plan["plugins"]:
+            # A fresh process for each, with a time limit; the runner (or your machine) bounds its memory.
+            command = [args.plugin_check, str(build_path), p["id"], "synth" if p["kind"] == "synth" else "effect"]
+            if plan.get("init"):  # an instrument that needs content: the init library's Sound makes its part
+                command += ["--library", str(candidate / plan["init"]["library"]), "--sound", plan["init"]["sound"]]
+            run = subprocess.run(command, capture_output=True, text=True, timeout=PLUGIN_CHECK_SECONDS)
+            print(run.stdout + run.stderr)
+            noted = "a note effect:" in run.stdout
+            if run.returncode != 0:
+                problems.append(f"oscairn-plugin-check refuses {p['id']} on {args.platform}")
+            elif noted != (p["kind"] == "note-effect"):
+                problems.append(f"{p['id']} is {'a' if noted else 'not a'} note effect to oscairn-plugin-check, and its kind is {p['kind']}")
     if problems:
         raise Refused("\n".join(problems))
 
