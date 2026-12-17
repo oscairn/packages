@@ -1,0 +1,43 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.fm",
+  "release": "0.6.11",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's eight-operator FM synthesis instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/fm",
+    "revision": "de688cc05dcd03886a63538f5ff770c17bc42521"
+  },
+  "archive": {
+    "path": "0.6.11.olib",
+    "sha256": "a593735335949a29f405c96ea37d116d957ee4ab7a81e4b03fb0ce0666ea9a0e",
+    "size": 3348861
+  },
+  "stateChecked": {
+    "hostCommit": "5363d51df503175ab21537708cd9630f93a1c3b9",
+    "plugins": {
+      "org.oscairn.fm": {
+        "opensStateFrom": "0.6.0",
+        "versions": [
+          "0.6.10"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
