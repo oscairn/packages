@@ -1360,14 +1360,87 @@ def claim_range(packages, plan, p, platform, temp):
     return found, [{"version": v, "reason": r} for v, r in sorted(skipped.items())]
 
 
-def old_init_library(packages, package_id, version):
+def _extract_format4_init(olib, package_id, dest):
+    """Extract the embedded `<package_id>.init` library part from a format 4 plugin archive into a
+    format 3 `.olib` under `dest` so `oscairn-plugin-check --library` can install it."""
+    init_id = f"{package_id}.init"
+    try:
+        with zipfile.ZipFile(olib) as z:
+            if z.getinfo("library.json").file_size > MAX_MANIFEST:
+                raise Refused(f"{olib}: library.json is over 1 MiB")
+            manifest = json.loads(z.read("library.json"))
+            if manifest.get("version") != 4 or not isinstance(manifest.get("parts"), list):
+                return None
+            part = next((pt for pt in manifest["parts"] if isinstance(pt, dict) and pt.get("kind") == "library" and pt.get("id") == init_id), None)
+            if part is None:
+                return None
+            items = part.get("items")
+            if not (isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) and items[0].get("kind") == "sound" and isinstance(items[0].get("id"), str)):
+                raise Refused(f"{olib}: embedded init library {init_id} items are not exactly one Sound")
+            listing_sha = part["listing"]["sha256"]
+            if z.getinfo(f"blobs/{listing_sha[:2]}/{listing_sha}").file_size > MAX_MANIFEST:
+                raise Refused(f"{olib}: init listing is over 1 MiB")
+            listing = json.loads(z.read(f"blobs/{listing_sha[:2]}/{listing_sha}"))
+            entries = listing.get("files", [])
+            if len(entries) > INIT_MAX_ENTRIES:
+                raise Refused(f"{olib}: embedded init library has over {INIT_MAX_ENTRIES} entries")
+            packs = [z.read(f"blobs/{pk['sha256'][:2]}/{pk['sha256']}") for pk in listing.get("packs", [])]
+            files = {}
+            total = 0
+            for f in entries:
+                name = f["path"]
+                why = init_entry_name_problem(name)
+                if why:
+                    raise Refused(f"{olib}: init entry {name!r} {why}")
+                total += f["size"]
+                if total > INIT_MAX_BYTES:
+                    raise Refused(f"{olib}: embedded init library is over {INIT_MAX_BYTES} bytes")
+                if "pack" in f:
+                    with zipfile.ZipFile(io.BytesIO(packs[f["pack"]])) as pz:
+                        body = pz.read(name)
+                elif "chunks" in f:
+                    body = b"".join(z.read(f"blobs/{c[:2]}/{c}") for c in f["chunks"])
+                else:
+                    body = z.read(f"blobs/{f['sha256'][:2]}/{f['sha256']}")
+                if len(body) != f["size"] or hashlib.sha256(body).hexdigest() != f["sha256"]:
+                    raise Refused(f"{olib}: init entry {name} does not match its listing")
+                files[name] = body
+    except Refused:
+        raise
+    except (zipfile.BadZipFile, KeyError, ValueError, TypeError, IndexError, AttributeError, OSError, EOFError, NotImplementedError, RuntimeError) as e:
+        raise Refused(f"{olib}: embedded init library cannot be read: {e}")
+    lib_json = {
+        "format": "oscairn.library",
+        "version": 3,
+        "id": init_id,
+        "name": part.get("name") or init_id,
+        "kind": "library",
+        "license": part.get("license") or manifest.get("license") or "",
+        "source": manifest.get("source") or {},
+        "items": items,
+        "plugins": [],
+        "files": {name: hashlib.sha256(body).hexdigest() for name, body in sorted(files.items())},
+    }
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / f"{init_id}-{manifest.get('release', 'old')}.olib"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as oz:
+        oz.writestr("library.json", json.dumps(lib_json, separators=(",", ":")) + "\n")
+        for name, body in sorted(files.items()):
+            oz.writestr(name, body)
+    return out, items[0]["id"]
+
+
+def old_init_library(packages, package_id, version, olib=None, dest=None):
     """The init library this repository publishes for `version` of the package (packages/<id>.init/<version>.json and its
-    archive beside it), or None when it publishes none: (archive, the id of its one Sound). The record and the archive
-    are untrusted: the archive is the record's own file beside it, within its size and checksum, and library.json is
-    read in place, no larger than MAX_MANIFEST, its items exactly one Sound."""
+    archive beside it, or the embedded `<id>.init` library part in a format 4 `olib` extracted under `dest`), or None
+    when it publishes none: (archive, the id of its one Sound). The record and the archive are untrusted: the archive is
+    the record's own file beside it, within its size and checksum, and library.json is read in place, no larger than
+    MAX_MANIFEST, its items exactly one Sound."""
     folder = packages / "packages" / f"{package_id}.init"
     record = folder / f"{version}.json"
     if not record.is_file() or record.is_symlink():
+        if olib is not None and dest is not None:
+            return _extract_format4_init(olib, package_id, dest)
         return None
     try:
         archive = json.loads(record.read_bytes())["archive"]
@@ -1420,7 +1493,7 @@ def state_check(args):
                     problems.append(f"{p['id']} {version}: no saved test states (tests/states/{where}/*.state in the source at {plan['source']['revision']})")
                     continue
                 old = extract_build(olib, inside, temp / f"{p['id']}-{version}")
-                init = old_init_library(packages, plan["id"], package_version)
+                init = old_init_library(packages, plan["id"], package_version, olib=olib, dest=temp / f"init-{package_version}")
                 for state in states:
                     command = [args.plugin_check, str(candidate / build["path"]), p["id"], "synth" if p["kind"] == "synth" else "effect",
                                "--state-from", str(old), version, "--state", str(state)]
