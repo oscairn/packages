@@ -1,0 +1,126 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.effects",
+  "release": "0.4.1",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's effects in Rust (Reverb, EQ, Delay, Dynamics, Tremolo & Rotary, Chorus, Amp Chain, Oscairn Delay, Oscairn Rotary).",
+  "license": "AGPL-3.0-or-later AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/effects",
+    "revision": "09888f2430e5eb2d02997b03edeb5403124eb7e0"
+  },
+  "archive": {
+    "path": "0.4.1.olib",
+    "sha256": "7d7acfea0b432cb32e3d48035de5e9ef56f60ab7de343dcb3275703663634dd8",
+    "size": 4315286
+  },
+  "stateChecked": {
+    "hostCommit": "3c9737af223a6a024238adabe4fef63246535c3b",
+    "plugins": {
+      "org.oscairn.effects.reverb": {
+        "opensStateFrom": "0.5.2",
+        "versions": [
+          "0.7.1"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.delay": {
+        "opensStateFrom": "0.2.0",
+        "versions": [
+          "0.2.11"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.eq": {
+        "opensStateFrom": "0.1.2",
+        "versions": [
+          "0.1.13"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.dynamics": {
+        "opensStateFrom": "0.3.1",
+        "versions": [
+          "0.3.5"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.tremolo-rotary": {
+        "opensStateFrom": "0.2.0",
+        "versions": [
+          "0.2.11"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.chorus": {
+        "opensStateFrom": "0.2.4",
+        "versions": [
+          "0.2.8"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.effects.amp-chain": {
+        "opensStateFrom": "0.2.2",
+        "versions": [
+          "0.2.6"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      },
+      "org.oscairn.delay": {
+        "opensStateFrom": "0.1.0",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ],
+        "note": "nothing to check"
+      }
+    }
+  },
+  "yanked": null
+}
