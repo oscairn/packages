@@ -18,6 +18,7 @@ library exception, with each condition and hostile archives refused) are covered
 in a temporary folder.
 """
 import functools
+import gzip
 import hashlib
 import http.server
 import importlib.util
@@ -319,6 +320,16 @@ def main(tool, plugin_check=None):
             release(change=lambda m: m["source"].update(tag=tag))
             _, result = verify()
             check(result.returncode == 1 and "source.tag does not match" in result.stderr, f"a {tag} tag is refused: " + result.stderr)
+        # A plugin's tag is vX.Y.Z or oscairn-vX.Y.Z (above), but another package of its repository has a tag prefix of its own
+        # (RFC 0052), so --tag and --release take <prefix>-vX.Y.Z; verify still checks the manifest's tag. An --out that exists stops
+        # the run right after, before anything is fetched.
+        (temp / "exists").mkdir()
+        for tag in ("xoscairn-v0.1.5", "hammond-v1.0.0"):
+            result = run(sys.executable, "-I", SCRIPT, "verify", "--repo", "oscairn/arpeggiator", "--tag", tag, "--out", temp / "exists")
+            check(result.returncode == 1 and "exists already" in result.stderr, f"--tag {tag} is taken: " + result.stderr)
+            result = run(sys.executable, "-I", SCRIPT, "verify", "--release", f"https://github.com/oscairn/arpeggiator/releases/tag/{tag}", "--out", temp / "exists")
+            check(result.returncode == 1 and "exists already" in result.stderr, f"a release at {tag} is taken: " + result.stderr)
+        for tag in ("oscairn-0.1.5", ".x-v0.1.5", "hammond-1.0.0", "a/b-v1.0.0"):
             result = run(sys.executable, "-I", SCRIPT, "verify", "--repo", "oscairn/arpeggiator", "--tag", tag, "--out", temp / "unused")
             check(result.returncode == 1 and "--tag vX.Y.Z or oscairn-vX.Y.Z" in result.stderr, f"--tag {tag} is refused: " + result.stderr)
             result = run(sys.executable, "-I", SCRIPT, "verify", "--release", f"https://github.com/oscairn/arpeggiator/releases/tag/{tag}", "--out", temp / "unused")
@@ -768,6 +779,170 @@ def main(tool, plugin_check=None):
         _, result = library_verify("--first-release")
         check(result.returncode == 1 and f"{lib_id} 1.0.0 was removed (removed.json)" in result.stderr, "a removed library exact version is refused even with --first-release: " + result.stderr.strip()[-200:])
         (packages / "removed.json").unlink()
+        # A model package (RFC 0052, "Model packages"; kind models): its own package from the plugin's repository, with its own tag
+        # prefix and one manifest per release, a library part of items of a type the plugin's package declares, no build and no
+        # plugin-check, and the plugin's package named in modelsFor, never in dependencies.
+        for t in ("models-v1.0.0", "models-v1.0.1"):
+            assert run("git", "-C", fork, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "-m", t, t).returncode == 0
+        model_id, arp_types = "org.oscairn.arpeggiator.phrases", temp / "arp-types"
+        pattern_type = {"format": "oscairn.type", "version": 1, "id": "org.oscairn.arpeggiator.pattern", "name": "Pattern", "plural": "Patterns",
+                        "recognize": {"folder": ".opattern", "document": "pattern.json", "format": "org.oscairn.arpeggiator.pattern"},
+                        "storage": "managed", "folder": "Patterns", "identity": "id", "fields": []}
+        (arp_types / "Types" / "org.oscairn.arpeggiator").mkdir(parents=True)
+        (arp_types / "Types" / "org.oscairn.arpeggiator" / "pattern.json").write_text(json.dumps(pattern_type))
+        # The plugin's package, 0.1.6 from the same repository, declaring the type in a required library part.
+        declaring = temp / "packages-models"
+        shutil.copytree(packages, declaring)
+        arp_dir = declaring / "packages" / "org.oscairn.arpeggiator"
+        arp_build = temp / "arp-0.1.6.clap"
+        arp_build.write_bytes(bundle)
+        assert run(tool, "build", temp / "keys" / "test.key", "clap", "org.oscairn.arpeggiator@0.1.6", "0.1.6", "macos-arm64", arp_build).returncode == 0
+        out = run(tool, "package", "--key", temp / "keys" / "test.key", "--id", "org.oscairn.arpeggiator", "--name", "Oscairn Arpeggiator", "--release", "0.1.6",
+                  "--license", "MIT", "--license-file", prev_lic, "--source", "https://github.com/oscairn/arpeggiator", revision,
+                  "--plugin", "org.oscairn.arpeggiator@0.1.6", "Oscairn Arpeggiator", "--build", f"macos-arm64={arp_build}",
+                  "--library", "org.oscairn.arpeggiator.types", "0.1.6", "Arpeggiator types", arp_types, arp_dir / "0.1.6.olib")
+        assert out.returncode == 0, out.stderr
+        arp_data = (arp_dir / "0.1.6.olib").read_bytes()
+        (arp_dir / "0.1.6.json").write_text(json.dumps({
+            "format": "oscairn.repository-release", "version": 1, "id": "org.oscairn.arpeggiator", "release": "0.1.6", "publisher": "org.oscairn",
+            "summary": "Oscairn's MIDI arpeggiator.", "license": "MIT", "tags": ["note-effect"], "channel": "stable", "platforms": ["macos-arm64"],
+            "source": {"url": "https://github.com/oscairn/arpeggiator", "revision": revision},
+            "archive": {"path": "0.1.6.olib", "sha256": hashlib.sha256(arp_data).hexdigest(), "size": len(arp_data)}, "yanked": None}))
+        pattern_doc = lambda **over: json.dumps({"format": "org.oscairn.arpeggiator.pattern", "version": 1,
+                                                 "info": {"id": "up-1", "name": "Up", "tags": []}, "steps": [0, 4, 7], **over}).encode()
+        model_items = {"Patterns/Up.opattern/pattern.json": pattern_doc(), "Patterns/Up.opattern/groove.bin": b"groove"}
+
+        def zip_of(entries, symlink=None, executable=None):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, data in entries.items():
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = 3
+                    info.external_attr = (0o120777 if name == symlink else 0o100755 if name == executable else 0o100644) << 16
+                    z.writestr(info, data)
+            return buf.getvalue()
+
+        def model_release(version="1.0.0", entries=model_items, change=lambda m: None, **zip_options):
+            for f in served.iterdir():
+                f.unlink()
+            data = zip_of(entries, **zip_options)
+            (served / "phrases.zip").write_bytes(data)
+            with tarfile.open(served / "licenses.tar.gz", "w:gz") as tar:
+                info = tarfile.TarInfo("licenses/LICENSE")
+                info.size = len(licenses["oscairn-arpeggiator-LICENSE"])
+                tar.addfile(info, io.BytesIO(licenses["oscairn-arpeggiator-LICENSE"]))
+            m = {"format": "oscairn.model-release", "version": 1, "kind": "models",
+                 "package": {"id": model_id, "version": version, "name": "Arpeggiator phrases", "summary": "Phrases for Oscairn Arpeggiator"},
+                 "tags": ["models"], "modelsFor": {"id": "org.oscairn.arpeggiator", "version": "0.1.6"},
+                 "library": {"file": "phrases.zip", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)},
+                 "source": {"url": "https://github.com/oscairn/arpeggiator", "revision": revision, "tag": f"models-v{version}"},
+                 "license": "MIT", "licenseFiles": [{"file": "licenses/LICENSE", "sha256": hashlib.sha256(licenses["oscairn-arpeggiator-LICENSE"]).hexdigest()}]}
+            change(m)
+            (served / "oscairn-release.json").write_text(json.dumps(m))
+
+        def model_verify(*extra, where=declaring):
+            candidate = temp / f"candidate-{next(cases)}"
+            return candidate, run(sys.executable, "-I", SCRIPT, "verify", "--from", base, "--git-base", temp / "git", "--out", candidate, "--packages", where, *extra)
+
+        model_release()
+        candidate, result = model_verify("--first-release")
+        model_plan = json.loads((candidate / "plan.json").read_bytes()) if result.returncode == 0 else {}
+        check(result.returncode == 0 and model_plan.get("kind") == "library" and model_plan.get("modelsFor") == {"id": "org.oscairn.arpeggiator", "version": "0.1.6"}
+              and model_plan.get("packageDependencies") == [] and model_plan.get("files") == sorted(model_items)
+              and json.loads((candidate / "matrix.json").read_bytes()) == [] and (candidate / "state-matrix.json").read_text() == "[]"
+              and (candidate / "tree" / "Patterns" / "Up.opattern" / "pattern.json").read_bytes() == model_items["Patterns/Up.opattern/pattern.json"],
+              "a model package of a type the plugin's package here declares verifies, with nothing to play and modelsFor in the plan: " + result.stdout + result.stderr)
+        sign_sh = (candidate / "sign.sh").read_text() if result.returncode == 0 else ""
+        check("library-package" in sign_sh and "--models-for org.oscairn.arpeggiator@0.1.6" in sign_sh and "--package-dependency" not in sign_sh,
+              "sign.sh packs it with oscairn-sign library-package --models-for, no dependency: " + sign_sh[-300:])
+        result = run(sys.executable, "-I", SCRIPT, "compare", "--candidate", candidate, "--rederived", model_verify("--first-release")[0])
+        check(result.returncode == 0, "verify makes the same candidate of it again, as the sign job compares: " + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
+        check(result.returncode == 0, "it signs: " + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", declaring)
+        model_dir = declaring / "packages" / model_id
+        check(result.returncode == 0 and (model_dir / "1.0.0.json").is_file(), "and records: " + result.stdout + result.stderr)
+        model_record = json.loads((model_dir / "1.0.0.json").read_bytes()) if result.returncode == 0 else {}
+        check(model_record.get("platforms") == [] and "dependencies" not in model_record and model_record.get("source") == {"url": "https://github.com/oscairn/arpeggiator", "revision": revision},
+              "the record has no platform and no dependency, and the plugin's repository as its source: " + json.dumps(model_record))
+        result = run(tool, "verify", model_dir / "1.0.0.olib")
+        check(result.returncode == 0 and f"archive {model_id} {test_id}" in result.stdout and "build " not in result.stdout,
+              "the model package's .olib verifies, signed, with no build: " + result.stdout + result.stderr)
+        with zipfile.ZipFile(model_dir / "1.0.0.olib") as z:
+            model_manifest = json.loads(z.read("library.json"))
+        check(model_manifest.get("modelsFor") == {"id": "org.oscairn.arpeggiator", "version": "0.1.6"} and "dependencies" not in model_manifest
+              and [p["kind"] for p in model_manifest["parts"]] == ["library", "licenses"], "its manifest names modelsFor and no dependency: " + json.dumps(model_manifest)[:400])
+        # build-index.py takes both packages of the one repository, and the index names the model package's modelsFor.
+        both = temp / "checked-models"
+        shutil.copytree(declaring / "publishers", both / "publishers")
+        shutil.copy(REPO / "repository-config.json", both)
+        shutil.copy(REPO / "revoked.json", both)
+        for pid, version in (("org.oscairn.arpeggiator", "0.1.6"), (model_id, "1.0.0")):
+            (both / "packages" / pid).mkdir(parents=True)
+            for suffix in (".json", ".olib"):
+                shutil.copy(declaring / "packages" / pid / (version + suffix), both / "packages" / pid)
+        result = run(sys.executable, "-I", HERE / "build-index.py", "--check", "--oscairn-sign", tool, "--repo", both,
+                     "--cache", temp / "cache-models", "--out", temp / "site-models", "--serial", "0")
+        check(result.returncode == 0, "build-index.py --check passes the plugin's package and its model package from one repository: " + result.stdout + result.stderr)
+        indexes = sorted((temp / "site-models" / "index").glob("*.json.gz"))
+        index = json.loads(gzip.decompress(indexes[0].read_bytes())) if indexes else {"packages": []}
+        versions = {p["id"]: p["versions"][0] for p in index["packages"]}
+        check(versions.get(model_id, {}).get("modelsFor") == {"id": "org.oscairn.arpeggiator", "version": "0.1.6"}
+              and "modelsFor" not in versions.get("org.oscairn.arpeggiator", {}) and "packages" not in versions.get(model_id, {}).get("requires", {}),
+              "the index names the model package's modelsFor, not as a requirement, and the plugin's package has none: " + json.dumps(versions)[:600])
+        # The next release needs no flag, and is compared with the last one's license.
+        model_release("1.0.1")
+        _, result = model_verify()
+        check(result.returncode == 0, "the model package's next release verifies against its last: " + result.stdout + result.stderr)
+
+        def model_refused(case, wanted, *extra, where=declaring, **options):
+            model_release(**options)
+            candidate, result = model_verify("--first-release", *extra, where=where)
+            check(result.returncode == 1 and wanted in result.stderr and not (candidate / "plan.json").exists(), f"{case} is refused: " + result.stderr.strip()[-300:])
+
+        fresh = declaring.parent / "packages-models-fresh"  # the declaring package, no model package recorded yet
+        shutil.copytree(declaring, fresh)
+        shutil.rmtree(fresh / "packages" / model_id)
+        model_refused("a type no package here declares", "Patterns/Up.opattern is not an item of a type any package here declares", where=packages)
+        model_refused("a type another package declares under a folder it does not use", "Riffs/Up.oriff is not an item of a type",
+                      entries={"Riffs/Up.oriff/pattern.json": pattern_doc()}, where=fresh)
+        model_refused("modelsFor naming the package itself", "modelsFor names org.oscairn.arpeggiator.phrases itself", where=fresh,
+                      change=lambda m: m.update(modelsFor={"id": model_id}))
+        for case, bad, wanted in (("a modelsFor that is not an ID", {"id": "../evil"}, "manifest.modelsFor.id does not match"),
+                                  ("a modelsFor with a bad version", {"id": "org.oscairn.arpeggiator", "version": "1.0"}, "manifest.modelsFor.version does not match"),
+                                  ("a modelsFor with another key", {"id": "org.oscairn.arpeggiator", "repository": "x"}, "has `repository`, which the schema does not allow"),
+                                  ("a modelsFor that is a bare ID", "org.oscairn.arpeggiator", "manifest.modelsFor is not of type object")):
+            model_refused(case, wanted, where=fresh, change=lambda m: m.update(modelsFor=bad))
+        model_refused("no modelsFor", "manifest has no `modelsFor`", where=fresh, change=lambda m: m.pop("modelsFor"))
+        model_refused("modelsFor as a dependency", "has `dependencies`, which the schema does not allow", where=fresh,
+                      change=lambda m: m.update(dependencies={"packages": [{"id": "org.oscairn.arpeggiator", "version": "0.1.6"}]}))
+        model_refused("builds in a model package", "has `builds`, which the schema does not allow", where=fresh, change=lambda m: m.update(builds=[]))
+        model_refused("a tag of another version", "source.tag models-v9.9.9 is not [<prefix>-]v1.0.0", where=fresh,
+                      change=lambda m: m["source"].update(tag="models-v9.9.9"))
+        model_refused("a tag that is not the revision", "not source.revision", where=fresh, change=lambda m: m["source"].update(revision="1" * 40))
+        model_refused("a source that is not a plugin repository", "is not one of Oscairn's plugin repositories", where=fresh,
+                      change=lambda m: m["source"].update(url="https://github.com/oscairn/oscairn"))
+        model_refused("a wrong digest", "(the library part) is not the size and SHA-256 the manifest gives", where=fresh, change=lambda m: m["library"].update(sha256="0" * 64))
+        model_refused("an entry that climbs out", "climbs out", where=fresh, entries={**model_items, "Patterns/../../evil": b"x"})
+        model_refused("an absolute entry", "is absolute", where=fresh, entries={**model_items, "/etc/evil": b"x"})
+        model_refused("a symbolic link", "is a symbolic link", where=fresh, entries={**model_items, "Patterns/Up.opattern/link": b"/etc/passwd"},
+                      symlink="Patterns/Up.opattern/link")
+        model_refused("an executable file", "is not a plain file", where=fresh, entries={**model_items, "Patterns/Up.opattern/run": b"x"}, executable="Patterns/Up.opattern/run")
+        model_refused("an executable's bytes", "is an executable file", where=fresh, entries={**model_items, "Patterns/Up.opattern/x.bin": b"\x7fELF" + bytes(60)})
+        model_refused("a type of its own", "Types/org.oscairn.arpeggiator.phrases is not an item of a type", where=fresh,
+                      entries={**model_items, f"Types/{model_id}/x.json": json.dumps(pattern_type).encode()})
+        model_refused("a file beside the items", "Patterns/readme.txt is not in an item folder", where=fresh, entries={**model_items, "Patterns/readme.txt": b"x"})
+        model_refused("an item without its document", "Patterns/Down.opattern (org.oscairn.arpeggiator.pattern) has no pattern.json", where=fresh,
+                      entries={**model_items, "Patterns/Down.opattern/other.json": b"{}"})
+        model_refused("a document of another format", "pattern.json is not a JSON object of format org.oscairn.arpeggiator.pattern", where=fresh,
+                      entries={"Patterns/Up.opattern/pattern.json": pattern_doc(format="org.oscairn.other")})
+        model_refused("a document that is not JSON", "is not a JSON object of format", where=fresh, entries={"Patterns/Up.opattern/pattern.json": b"{nope"})
+        model_refused("a document with no version", "pattern.json's version is not a whole number from 1", where=fresh,
+                      entries={"Patterns/Up.opattern/pattern.json": pattern_doc(version="1")})
+        model_refused("a document with no info id", "has no info block with an id", where=fresh,
+                      entries={"Patterns/Up.opattern/pattern.json": pattern_doc(info={"name": "Up"})})
+        model_refused("an empty library", "has no files", where=fresh, entries={})
+        model_refused("the flag on an id that has a release", f"{model_id} has a release here already", where=declaring)
         # The publisher's claim (oscairn RFC 0043): opensStateFrom and soundChanges, from the manifest to `oscairn-sign plugin-package`,
         # a malformed one refused by verify (so before anything is signed), and the state check that must pass before a claim is recorded.
         def claiming(opens="0.1.3", changes=None, version="0.1.4", extra=None):

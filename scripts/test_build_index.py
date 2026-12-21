@@ -385,6 +385,33 @@ def main(tool):
                   (temp / "needy-met-exports" / "com.example.factory-1.0.olib").is_file(),
                   "a part unchanged between two versions is one blob, and a package with no builds has one archive, named without a platform")
 
+        # A model package (RFC 0052): a second package from the organ's own source repository, its library part holding items of a
+        # type it does not declare, naming the organ's package in modelsFor. The index takes both and names modelsFor, never in requires.
+        models_dir = repo / "packages" / "com.example.organ.tonewheels"
+        models_dir.mkdir()
+        (temp / "tonewheels" / "Tonewheels" / "B3.otonewheel").mkdir(parents=True)
+        (temp / "tonewheels" / "Tonewheels" / "B3.otonewheel" / "tonewheel.json").write_text(
+            '{"format": "com.example.organ.tonewheel", "version": 1, "info": {"id": "b3", "name": "B3"}}')
+        out = run(tool, "library-package", "--key", keys / "publisher.key", "--release", "1.0.0", "--license", "GPL-3.0-or-later", "--license-file", copying_file,
+                  "--source", SOURCE["url"], SOURCE["revision"], "--models-for", "com.example.organ@2.1.0",
+                  models_dir / "1.0.0.olib", "com.example.organ.tonewheels", "Tonewheels", temp / "tonewheels")
+        check(out.returncode == 0, "oscairn-sign packs a model package with --models-for: " + out.stderr.strip())
+        models_data = (models_dir / "1.0.0.olib").read_bytes()
+        (models_dir / "1.0.0.json").write_text(json.dumps(dict(release, id="com.example.organ.tonewheels", release="1.0.0", platforms=[],
+            archive={"path": "1.0.0.olib", "sha256": hashlib.sha256(models_data).hexdigest(), "size": len(models_data)})))
+        out = build(temp / "models")
+        check(out.returncode == 0, "a model package from the same source repository as its plugin's package builds: " + out.stderr.strip())
+        if out.returncode == 0:
+            models_root = json.loads((temp / "models" / "repository.json").read_text())
+            models_index = json.loads(gzip.decompress((temp / "models" / models_root["index"]["path"]).read_bytes()))
+            newest = {p["id"]: p["versions"][-1] for p in models_index["packages"]}
+            tonewheels = newest.get("com.example.organ.tonewheels", {})
+            check(tonewheels.get("modelsFor") == {"id": "com.example.organ", "version": "2.1.0"} and "packages" not in tonewheels.get("requires", {})
+                  and "modelsFor" not in newest.get("com.example.organ", {"modelsFor": 1}) and tonewheels.get("platforms") == {}
+                  and [p["kind"] for p in tonewheels.get("parts", [])] == ["library"],
+                  "the index names the model package's modelsFor, not in requires, beside its plugin's package: " + json.dumps(tonewheels))
+        shutil.rmtree(models_dir)
+
         # Dependencies on packages of any kind: refused until the package is here at that version or
         # later, listed in the index's requires.packages, and the record must name them.
         wants_dir = repo / "packages" / "com.example.wants"

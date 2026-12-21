@@ -559,7 +559,8 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
     types, platforms, common, index_parts = {}, {}, {"size": 0, "installed": 0}, []
     for p, size in zip(parts, sizes):
         for item in p.get("items", []):
-            types["oscairn." + item["kind"]] = types.get("oscairn." + item["kind"], 0) + 1
+            kind = item["kind"] if "." in item["kind"] else "oscairn." + item["kind"]  # a package's own type is named by its whole ID
+            types[kind] = types.get(kind, 0) + 1
         if p["kind"] == "assets":
             types["oscairn.asset"] = types.get("oscairn.asset", 0) + 1
         if p["kind"] == "build":
@@ -586,6 +587,9 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
         "signature": {"sha256": sha256(signature_bytes), "size": len(signature_bytes)},
         "packageSignature": True,
         "requires": {**r.get("requires", {}), **({"packages": needs_packages} if needs_packages else {})},
+        # A model package's plugin package (RFC 0052): a soft relation, never in requires; oscairn-sign verify checked its form,
+        # and the index has one, {id, version?}, of the manifest's two (a bare ID is that object's short form).
+        **({"modelsFor": {"id": mf} if isinstance(mf, str) else mf} if (mf := manifest.get("modelsFor")) else {}),
         "types": types,
         "plugins": [{"format": p["format"], "id": p["id"], "version": p["version"], "platforms": sorted({b[3] for b in report["builds"] if b[:3] == (p["format"], p["id"], p["version"])}),
                      **({"opensStateFrom": p["opensStateFrom"]} if "opensStateFrom" in p else {})} for p in plugins],

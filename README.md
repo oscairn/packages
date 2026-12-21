@@ -415,6 +415,29 @@ files and license files, and writes the record: `kind` library by having no plug
 `channel`, `source`, `dependencies.packages` if any, no items. `scripts/make-library-release.py` makes
 the release's files from a tree (`oscairn-release.json`, `licenses.tar.gz`, the type files).
 
+**A model package's release.** A maker's models ship as their own package (oscairn RFC 0052, "Model
+packages"), from the plugin's own repository beside the plugin's package: each package of a repository has its
+own tag prefix (`v1.2.0` for the plugin, `hammond-v1.0.0` for the models), and each release carries exactly one
+`oscairn-release.json`, so two packages never share a release. Its manifest has `"kind": "models"` and is
+checked against [`schemas/model-release.schema.json`](schemas/model-release.schema.json):
+
+- `format` `oscairn.model-release`, `version` 1, `kind` `models`; `package`, `tags`, `license`, `licenseFiles`
+  and `source` as for a library release, the tag `[<prefix>-]vX.Y.Z` of the package's version.
+- `modelsFor` `{id, version?}`: the plugin's package these are models for, never the package itself. It is a
+  soft relation, not a dependency: there is no `dependencies`, and installing the models never fetches it.
+- `library` `{file, sha256, size}`: a zip of the one library part's tree, refused for any unsafe entry (as an
+  `assets` part: no `..`, absolute path, backslash, hidden name, link, executable, duplicate or case clash).
+  It holds item folders only, `<type folder>/<name><suffix>/`, of a type that a package already here declares
+  (`Types/<that package's id>/` in its archive, managed, its ID under that package's): a type no package here
+  declares is refused, as is a `Types/` of its own. Each item holds its type's document, a JSON object of the
+  type's `format` with a whole-number `version` (the type's own, when it names one) and an `info` with an `id` and
+  a `name`.
+- `source.url` is one of Oscairn's plugin repositories, as for a plugin release.
+
+There is no build and no plugin-check. verify, sign and record go as for a library release, with
+`oscairn-sign library-package --models-for <id>[@<version>]`, and `record` checks the signed archive's `modelsFor`
+is the manifest's. The index names it on the version (`modelsFor`), never in `requires`.
+
 **The init library exception.** `import-release.py` imports only plugin releases. The owner has allowed
 one exception beside a first release: **a plugin release's import also publishes that plugin's own init
 library**, signed with the same publisher key under the same single approval, in the same pull
