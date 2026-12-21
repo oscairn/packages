@@ -849,7 +849,9 @@ def commands(plan, key, tool):
         if init_part.get("license") and init_part["license"] != plan["license"]:
             package += ["--part-license", f"library:{init_part['id']}", init_part["license"]]
     for e in plan.get("examples", []):
-        package += ["--library", e["id"], e["version"], e["name"], e["folder"], "--optional"]
+        package += ["--library", e["id"], e["version"], e["name"], e["folder"]]
+        if not e.get("required"):
+            package.append("--optional")
         if e.get("license") and e["license"] != plan["license"]:
             package += ["--part-license", f"library:{e['id']}", e["license"]]
     package.append(plan["archive"])
@@ -1312,7 +1314,8 @@ def verify(args):
         **({"assets": [{"id": a["id"], "version": a["version"], "name": a.get("name") or a["id"], "folder": f"assets/{a['id']}",
                         **({"license": a["license"]} if "license" in a else {})} for a in assets]} if assets else {}),
         **({"examples": [{"id": e["id"], "version": e["version"], "name": e.get("name") or e["id"], "folder": f"examples/{e['id']}",
-                          **({"license": e["license"]} if "license" in e else {})} for e in examples]} if examples else {}),
+                          **({"license": e["license"]} if "license" in e else {}),
+                          **({"required": True} if (out / "examples" / e["id"] / "Types").is_dir() else {})} for e in examples]} if examples else {}),
         **({"init": {"library": f"init/{init['library']['file']}", "sound": init["sound"]}} if init else {}),
         **({"initPart": init_part} if init_part else {}),
         **({"layouts": "Layouts"} if layouts else {}),

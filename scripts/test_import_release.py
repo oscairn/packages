@@ -1358,6 +1358,37 @@ def main(tool, plugin_check=None):
               and "--library org.oscairn.arpeggiator.examples 1.0.0 'Arp Examples' examples/org.oscairn.arpeggiator.examples --optional" in script4,
               "sign.sh invokes oscairn-sign package with --assets and --library --optional")
 
+        # An examples library part whose extracted folder contains Types/ is marked required and packed without --optional.
+        types_zip = zip_bytes({"Types/model.json": json.dumps({"format": "oscairn.type", "version": 1, "id": "org.oscairn.arpeggiator.model"}).encode()})
+        types_examples = [
+            {"id": "org.oscairn.arpeggiator.types", "version": "1.0.0", "name": "Arp Types", "license": "CC0-1.0",
+             "file": "types-1.0.0.zip", "sha256": hashlib.sha256(types_zip).hexdigest(), "size": len(types_zip)},
+            good_examples[0],
+        ]
+        release(change=with_parts(
+            examples_list=types_examples,
+            extra_files={"types-1.0.0.zip": types_zip, "examples-1.0.0.zip": example_zip},
+        ))
+        types_cand, types_res = verify()
+        types_plan = json.loads((types_cand / "plan.json").read_bytes()) if types_res.returncode == 0 else {}
+        types_cmd = module.commands(types_plan, "/k", "/sign")[-1] if types_res.returncode == 0 else []
+        types_script = (types_cand / "sign.sh").read_text() if types_res.returncode == 0 else ""
+        types_idx = types_cmd.index("org.oscairn.arpeggiator.types") if "org.oscairn.arpeggiator.types" in types_cmd else -1
+        ex_idx = types_cmd.index("org.oscairn.arpeggiator.examples") if "org.oscairn.arpeggiator.examples" in types_cmd else -1
+        check(types_res.returncode == 0
+              and types_plan.get("examples") == [
+                  {"id": "org.oscairn.arpeggiator.types", "version": "1.0.0", "name": "Arp Types", "folder": "examples/org.oscairn.arpeggiator.types", "license": "CC0-1.0", "required": True},
+                  {"id": "org.oscairn.arpeggiator.examples", "version": "1.0.0", "name": "Arp Examples", "folder": "examples/org.oscairn.arpeggiator.examples", "license": "CC0-1.0"},
+              ]
+              and types_idx > 0
+              and types_cmd[types_idx - 1:types_idx + 4] == ["--library", "org.oscairn.arpeggiator.types", "1.0.0", "Arp Types", "examples/org.oscairn.arpeggiator.types"]
+              and types_cmd[types_idx + 4] != "--optional"
+              and ex_idx > 0
+              and types_cmd[ex_idx - 1:ex_idx + 5] == ["--library", "org.oscairn.arpeggiator.examples", "1.0.0", "Arp Examples", "examples/org.oscairn.arpeggiator.examples", "--optional"]
+              and "--library org.oscairn.arpeggiator.types 1.0.0 'Arp Types' examples/org.oscairn.arpeggiator.types --optional" not in types_script
+              and "--library org.oscairn.arpeggiator.types 1.0.0 'Arp Types' examples/org.oscairn.arpeggiator.types" in types_script,
+              "an examples part containing Types/ is marked required and packed without --optional: " + types_res.stdout + types_res.stderr)
+
         # Asset part matching plugins[].assets (under publisher) is accepted even when not under <package id>., and name is optional.
         shared_asset = [{"id": "org.oscairn.shared-voicings", "version": "1.0.0",
                          "file": "shared-1.0.0.zip", "sha256": hashlib.sha256(asset_zip).hexdigest(), "size": len(asset_zip)}]

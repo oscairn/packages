@@ -139,6 +139,32 @@ class Format4ImportTests(unittest.TestCase):
             "out/org.oscairn.organ-1.0.0.olib",
         ])
 
+    def test_commands_omits_optional_for_required_examples_part(self):
+        plan = {
+            "id": "org.oscairn.va",
+            "version": "1.0.0",
+            "name": "Oscairn VA",
+            "license": "GPL-3.0-or-later",
+            "licenseFiles": ["licenses/COPYING"],
+            "source": {"url": "https://github.com/oscairn/va", "revision": "b" * 40},
+            "dependencies": [],
+            "packageDependencies": [],
+            "plugins": [{"id": "org.oscairn.va", "version": "1.0.0", "name": "Oscairn VA"}],
+            "builds": [{"platform": "linux-arm64", "path": "builds/linux-arm64/va.clap"}],
+            "examples": [
+                {"id": "org.oscairn.va.types", "version": "1.0.0", "name": "VA types", "folder": "examples/org.oscairn.va.types", "license": "CC0-1.0", "required": True},
+                {"id": "org.oscairn.va.examples", "version": "1.0.0", "name": "VA examples", "folder": "examples/org.oscairn.va.examples", "license": "CC0-1.0"},
+            ],
+            "archive": "out/org.oscairn.va-1.0.0.olib",
+        }
+        pkg = self.imp.commands(plan, "/key", "/oscairn-sign")[1]
+        types_idx = pkg.index("org.oscairn.va.types")
+        self.assertEqual(pkg[types_idx - 1:types_idx + 4], ["--library", "org.oscairn.va.types", "1.0.0", "VA types", "examples/org.oscairn.va.types"])
+        self.assertNotEqual(pkg[types_idx + 4], "--optional")
+        self.assertEqual(pkg[types_idx + 4:types_idx + 7], ["--part-license", "library:org.oscairn.va.types", "CC0-1.0"])
+        ex_idx = pkg.index("org.oscairn.va.examples")
+        self.assertEqual(pkg[ex_idx - 1:ex_idx + 5], ["--library", "org.oscairn.va.examples", "1.0.0", "VA examples", "examples/org.oscairn.va.examples", "--optional"])
+
     def test_old_init_library_extracts_format4_embedded_part(self):
         sample = b"SAMPLE-DATA"
         pack_bytes = make_zip({"Samples/s.osp": sample})
