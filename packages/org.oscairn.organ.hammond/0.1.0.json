@@ -1,0 +1,27 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.organ.hammond",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Hammond B-3, C-3, and XK/SK tonewheel voicing models for Oscairn Organ.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "organ",
+    "voicing",
+    "tonewheel",
+    "Hammond"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/organ",
+    "revision": "4614adb9490c2680854053840a6b7b7d87044d0f"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "4ff429c0eebaa58f56c930cc011baf022e7ae8bf2e4253f53b6bd1d51eea9cfc",
+    "size": 43343
+  },
+  "yanked": null
+}
