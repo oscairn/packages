@@ -1,0 +1,44 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.organ",
+  "release": "0.2.3",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's tonewheel organ instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/organ",
+    "revision": "4614adb9490c2680854053840a6b7b7d87044d0f"
+  },
+  "archive": {
+    "path": "0.2.3.olib",
+    "sha256": "e3b801da2e56ed57b3fa34eb064e38c964c0d81862332a8fcb2ed61b04ffcb24",
+    "size": 2329624
+  },
+  "stateChecked": {
+    "hostCommit": "9043fb7439ea2df25d4599af8af46920595d01e3",
+    "plugins": {
+      "org.oscairn.organ": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.1.0",
+          "0.1.2"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
