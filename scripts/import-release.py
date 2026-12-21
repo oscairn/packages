@@ -28,6 +28,12 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         is refused either way. A first release is Oscairn's own publisher's (OWN_PUBLISHER), has
         no earlier license to compare with, and every other check is as strict; the output,
         first-release.txt and plan.json (firstRelease) show its license and source.
+        A library-only release (kind library) and a model package's release (kind models,
+        schemas/model-release.schema.json, oscairn RFC 0052) have no build and nothing to play. A model
+        package's one library part is a zip of item folders, each refused unless a package here declares
+        its type (Types/<that package's id>/ in its archive) and the item's document keeps that type's
+        rules; it names its plugin's package in modelsFor, a soft relation and not a dependency. Each
+        package of a source repository has its own tag prefix (<prefix>-vX.Y.Z) and one manifest per release.
     import-release.py plugin-check --candidate <candidate> --platform <p> --plugin-check <tool>
         Plays each plugin of that platform's build through oscairn-plugin-check, on that platform
         (with --library <init library> --sound <Sound> when the manifest has an `init`).
@@ -76,6 +82,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCHEMA = HERE.parent / "schemas" / "plugin-release.schema.json"
 LIBRARY_SCHEMA = HERE.parent / "schemas" / "library-release.schema.json"
+MODEL_SCHEMA = HERE.parent / "schemas" / "model-release.schema.json"
 MANIFEST = "oscairn-release.json"
 LICENSES = "licenses.tar.gz"
 FORKS = {f"https://github.com/oscairn/{name}" for name in ("dexed", "surge", "sfizz", "sst-effects", "setBfree", "arpeggiator")}
@@ -662,7 +669,7 @@ def derived_problems(original, signed):
 
 # verify --------------------------------------------------------------------------------------
 
-TAG = r"(?:oscairn-|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+-)?v[0-9]+\.[0-9]+\.[0-9]+"  # vX.Y.Z or oscairn-vX.Y.Z; a library release's <id>-vX.Y.Z too (verify checks which)
+TAG = r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}-)?v[0-9]+\.[0-9]+\.[0-9]+"  # vX.Y.Z or oscairn-vX.Y.Z; a library release's <id>-vX.Y.Z and a model package's <prefix>-vX.Y.Z too (verify checks which)
 
 
 def where_from(args):
@@ -670,11 +677,11 @@ def where_from(args):
     if args.release:
         m = re.fullmatch(r"https://github\.com/(oscairn/[A-Za-z0-9._-]+)/releases/tag/(" + TAG + ")", args.release)
         if not m:
-            raise Refused(f"{args.release} is not https://github.com/oscairn/<fork>/releases/tag/[oscairn-]vX.Y.Z")
+            raise Refused(f"{args.release} is not https://github.com/oscairn/<fork>/releases/tag/[oscairn-]vX.Y.Z (or a package's <prefix>-vX.Y.Z)")
         args.repo, args.tag = m.groups()
     if args.repo:
         if not re.fullmatch(r"oscairn/[A-Za-z0-9._-]+", args.repo) or not re.fullmatch(TAG, args.tag or ""):
-            raise Refused("--repo is oscairn/<fork> and --tag vX.Y.Z or oscairn-vX.Y.Z")
+            raise Refused("--repo is oscairn/<fork> and --tag vX.Y.Z or oscairn-vX.Y.Z (or a package's <prefix>-vX.Y.Z)")
         return f"https://github.com/{args.repo}/releases/download/{args.tag}/", f"https://github.com/{args.repo}"
     if not args.from_:
         raise Refused("give --release, --repo and --tag, or --from")
@@ -796,6 +803,9 @@ def commands(plan, key, tool):
         package += ["--source", plan["source"]["url"], plan["source"]["revision"]]
         for d in plan["packageDependencies"]:
             package += ["--package-dependency", d["id"], d["version"]]
+        if plan.get("modelsFor"):  # a model package (RFC 0052): the soft relation, never a dependency
+            mf = plan["modelsFor"]
+            package += ["--models-for", mf["id"] + (f"@{mf['version']}" if mf.get("version") else "")]
         return [package + [plan["archive"], plan["id"], plan["name"], "tree"]]
     plugins = ",".join(f"{p['id']}@{p['version']}" for p in plan["plugins"])
     for b in plan["builds"]:
@@ -921,13 +931,122 @@ def write_sign_sh(out, plan):
         + "".join(quoted(c) + "\n" for c in commands(plan, '"$key"', '"$sign"')))
 
 
+# Model packages (oscairn RFC 0052, "Model packages") -----------------------------------------
+
+def managed_type(body, owner):
+    """A type manifest's rules for a managed item, as oscairn's read_item_type checks them, when it is one
+    of `owner`'s (its ID under the package's); None for anything else, which holds no model items."""
+    try:
+        t = json.loads(body)
+    except ValueError:
+        return None
+    r = t.get("recognize") if isinstance(t, dict) else None
+    if not (isinstance(r, dict) and t.get("format") == "oscairn.type" and t.get("version") == 1 and t.get("storage") == "managed"
+            and t.get("identity") == "id" and isinstance(t.get("id"), str) and re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", t["id"])
+            and len(t["id"]) <= 128 and t["id"].startswith(owner + ".") and isinstance(t.get("folder"), str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", t["folder"])
+            and isinstance(r.get("folder"), str) and re.fullmatch(r"\.[a-z0-9-]{1,15}", r["folder"])
+            and isinstance(r.get("document"), str) and re.fullmatch(r"[^./][^/]{0,58}\.json", r["document"])
+            and isinstance(r.get("format"), str) and 0 < len(r["format"]) <= 128):
+        return None
+    version = r.get("version", 0)
+    if type(version) is not int or not (version == 0 and "version" not in r or 1 <= version <= 1_000_000):
+        return None
+    return {"id": t["id"], "folder": t["folder"], "suffix": r["folder"], "document": r["document"], "format": r["format"], "version": version}
+
+
+def indexed_types(packages, temp):
+    """Each managed item type a package here declares (Types/<package id>/<name>.json in a library part of its
+    format 4 archive), from the newest release that declares it: {type ID: (package ID, release, rules)}."""
+    found = {}
+    for path in sorted((packages / "packages").glob("*/*.json"), key=lambda p: (p.parent.name, version_key(p.stem))):
+        owner = path.parent.name
+        try:
+            olib = archive_file(path, json.loads(path.read_bytes()), temp)
+            with zipfile.ZipFile(olib) as z:
+                if z.getinfo("library.json").file_size > MAX_MANIFEST:
+                    raise Refused(f"{path}: its archive's manifest is over 1 MiB")
+                manifest = json.loads(z.read("library.json"))
+                if manifest.get("format") != "oscairn.package":
+                    continue
+                for part in manifest.get("parts", []):
+                    if part.get("kind") != "library":
+                        continue
+                    digest = part["listing"]["sha256"]
+                    listing = json.loads(z.read(f"blobs/{digest[:2]}/{digest}"))
+                    packs = listing.get("packs", [])
+                    for f in listing.get("files", []):
+                        name = f["path"]
+                        if not re.fullmatch(re.escape(f"Types/{owner}/") + r"[^/]+\.json", name) or f["size"] > MAX_TYPE_FILE or "chunks" in f:
+                            continue
+                        if "pack" in f:
+                            pack = packs[f["pack"]]["sha256"]
+                            with zipfile.ZipFile(io.BytesIO(z.read(f"blobs/{pack[:2]}/{pack}"))) as pz:
+                                body = pz.read(name)
+                        else:
+                            body = z.read(f"blobs/{f['sha256'][:2]}/{f['sha256']}")
+                        t = managed_type(body, owner) if hashlib.sha256(body).hexdigest() == f["sha256"] else None
+                        if t:
+                            found[t["id"]] = (owner, path.stem, t)  # sorted by version, so the newest declaration wins
+        except (Refused, OSError, zipfile.BadZipFile, KeyError, ValueError, TypeError, IndexError, AttributeError, EOFError, NotImplementedError, RuntimeError):
+            continue  # a release whose archive cannot be read declares nothing here: it can only take a type away, never add one
+    return found
+
+
+def model_item_problems(tree, types):
+    """What is refused in a model package's library tree: anything but item folders <type folder>/<name><suffix>/
+    of a type a package here declares, each holding that type's document (a JSON object of the type's format,
+    an integer version, at that version when the type names one, and an info block with an id and a name)."""
+    problems, items = [], {}
+    for path in sorted(p for p in tree.rglob("*") if p.is_file()):
+        rel = path.relative_to(tree).as_posix()
+        parts = rel.split("/")
+        if len(parts) < 3:
+            problems.append(f"{rel} is not in an item folder (<type folder>/<name><suffix>/): a model package holds items and nothing else")
+            continue
+        place = "/".join(parts[:2])
+        match = next((t for _, _, t in types.values() if t["folder"] == parts[0] and parts[1].endswith(t["suffix"]) and len(parts[1]) > len(t["suffix"])), None)
+        if match is None:
+            if place not in items:
+                problems.append(f"{place} is not an item of a type any package here declares: a model package's type must be declared by a package already in this repository")
+            items[place] = None
+            continue
+        items[place] = match
+    for place, t in sorted(items.items()):
+        if t is None:
+            continue
+        doc = tree / place / t["document"]
+        what = f"{place} ({t['id']})"
+        if not doc.is_file() or doc.stat().st_size > MAX_SOUND:
+            problems.append(f"{what} has no {t['document']} of at most {MAX_SOUND} bytes")
+            continue
+        try:
+            d = json.loads(doc.read_bytes())
+        except ValueError:
+            d = None
+        info = d.get("info") if isinstance(d, dict) else None
+        if not isinstance(d, dict) or d.get("format") != t["format"]:
+            problems.append(f"{what}: {t['document']} is not a JSON object of format {t['format']}")
+        elif type(d.get("version")) is not int or d["version"] < 1 or (t["version"] and d["version"] != t["version"]):
+            problems.append(f"{what}: {t['document']}'s version is not " + (str(t["version"]) if t["version"] else "a whole number from 1"))
+        elif not (isinstance(info, dict) and isinstance(info.get("id"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", info["id"])
+                  and isinstance(info.get("name"), str) and 0 < len(info["name"]) <= 256):
+            problems.append(f"{what}: {t['document']} has no info block with an id (letters, digits, ., _, -) and a name")
+    if not items:
+        problems.append("holds no items")
+    return problems
+
+
 def verify_library(args, base, fork, out, manifest):
     """verify for a library-only release (manifest kind "library", schemas/library-release.schema.json):
-    a tree of type manifests, no builds and no plugin, so nothing to play: matrix.json is empty."""
-    problems = validate(manifest, json.loads(LIBRARY_SCHEMA.read_bytes()))
+    a tree of type manifests, no builds and no plugin, so nothing to play: matrix.json is empty. A model
+    package (kind "models", schemas/model-release.schema.json) goes the same way: its one library part, a
+    zip of item folders of types packages here declare, and a soft modelsFor in place of dependencies."""
+    models = manifest.get("kind") == "models"
+    problems = validate(manifest, json.loads((MODEL_SCHEMA if models else LIBRARY_SCHEMA).read_bytes()))
     if problems:
         raise Refused("the manifest is not valid:\n  " + "\n  ".join(problems))
-    package, source, files = manifest["package"], manifest["source"], manifest["files"]
+    package, source, files = manifest["package"], manifest["source"], manifest.get("files", [])
     for field, values in (("files' paths", [f["path"] for f in files]), ("files' names", [f["file"] for f in files]),
                           ("license files' names", [f["file"] for f in manifest["licenseFiles"]])):
         if len(set(values)) != len(values):
@@ -935,13 +1054,23 @@ def verify_library(args, base, fork, out, manifest):
     for f in files:
         if not f["path"].startswith(f"Types/{package['id']}/"):
             problems.append(f"{f['path']} is not under Types/{package['id']}/: a library release holds the item types its package declares and nothing else")
-    if source["url"] not in LIBRARY_SOURCES:
+    if models and manifest["modelsFor"]["id"] == package["id"]:
+        problems.append(f"modelsFor names {package['id']} itself: it names the plugin's package these are models for")
+    if models and manifest["library"]["file"] in (MANIFEST, LICENSES):
+        problems.append(f"library.file {manifest['library']['file']} is also another file of the release")
+    if models and source["url"] not in FORKS | FIRST_PARTY:  # a model package comes from its plugin's repository, beside it
+        problems.append(f"source.url {source['url']} is not one of Oscairn's plugin repositories: {sorted(FORKS | FIRST_PARTY)}")
+    elif not models and source["url"] not in LIBRARY_SOURCES:
         problems.append(f"source.url {source['url']} is not one of Oscairn's library repositories: {sorted(LIBRARY_SOURCES)}")
     if fork and source["url"] != fork:
         problems.append(f"source.url {source['url']} is not {fork}, which holds the release")
-    tags = ("v" + package["version"], "oscairn-v" + package["version"], f"{package['id']}-v{package['version']}")
-    if source["tag"] not in tags or (args.tag and source["tag"] != args.tag):
-        problems.append(f"source.tag {source['tag']} is not one of {', '.join(tags)}" + (f" and {args.tag}" if args.tag else ""))
+    if models:  # each package of a repository has its own TAG_PREFIX (RFC 0052): <prefix>-vX.Y.Z, or vX.Y.Z
+        if not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}-)?v" + re.escape(package["version"]), source["tag"]) or (args.tag and source["tag"] != args.tag):
+            problems.append(f"source.tag {source['tag']} is not [<prefix>-]v{package['version']}" + (f" and {args.tag}" if args.tag else ""))
+    else:
+        tags = ("v" + package["version"], "oscairn-v" + package["version"], f"{package['id']}-v{package['version']}")
+        if source["tag"] not in tags or (args.tag and source["tag"] != args.tag):
+            problems.append(f"source.tag {source['tag']} is not one of {', '.join(tags)}" + (f" and {args.tag}" if args.tag else ""))
     packages = Path(args.packages)
     if any(e.get("id") == package["id"] and e.get("version") == package["version"] for e in removed_versions(packages)):
         problems.append(f"{package['id']} {package['version']} was removed (removed.json): a removed version is never published again; publish a new version")
@@ -969,6 +1098,21 @@ def verify_library(args, base, fork, out, manifest):
             item = None
         if not isinstance(item, dict) or item.get("format") != "oscairn.type":
             problems.append(f"{f['file']} is not an item type manifest (a JSON object of at most {MAX_TYPE_FILE} bytes whose format is oscairn.type)")
+    if models:
+        library = manifest["library"]
+        with tempfile.TemporaryDirectory() as ztemp:
+            zip_path = Path(ztemp) / library["file"]
+            download(base + library["file"], zip_path, library["size"])
+            if zip_path.stat().st_size != library["size"] or sha256_file(zip_path) != library["sha256"]:
+                problems.append(f"{library['file']} (the library part) is not the size and SHA-256 the manifest gives")
+            else:
+                found = part_zip_problems(zip_path, "library", dest=out / "tree")
+                if not found:
+                    found = model_item_problems(out / "tree", indexed_types(packages, Path(ztemp)))
+                problems += [f"{library['file']} (the library part) {p}" for p in found]
+        if problems:
+            raise Refused("\n".join(problems))
+        files = [{"path": p.relative_to(out / "tree").as_posix()} for p in sorted((out / "tree").rglob("*")) if p.is_file()]
     fetch_licenses(base, out, manifest, problems)
     first = args.first_release
     if first:
@@ -986,6 +1130,7 @@ def verify_library(args, base, fork, out, manifest):
         "source": {"url": source["url"], "revision": source["revision"]}, "tag": source["tag"],
         "dependencies": [], "packageDependencies": needs,
         "files": [f["path"] for f in files], "builds": [], "notImported": [],
+        **({"modelsFor": manifest["modelsFor"]} if models else {}),
         **({"firstRelease": True} if first else {}),
         "archive": f"out/{package['id']}-{package['version']}.olib",
     }
@@ -994,7 +1139,7 @@ def verify_library(args, base, fork, out, manifest):
     (out / "state-matrix.json").write_text("[]")  # a library has no plugin to claim anything
     (out / "notice.txt").write_text("")
     write_sign_sh(out, plan)
-    print(f"verified library {package['id']} {package['version']} from {source['url']} {source['tag']} ({source['revision']}): {len(files)} files, nothing to play")
+    print(f"verified {'model package' if models else 'library'} {package['id']} {package['version']} from {source['url']} {source['tag']} ({source['revision']}): {len(files)} files, nothing to play")
 
 
 def verify(args):
@@ -1006,7 +1151,7 @@ def verify(args):
     problems = []
     download(base + MANIFEST, out / MANIFEST, MAX_MANIFEST)
     manifest = json.loads((out / MANIFEST).read_bytes())
-    if manifest.get("kind") == "library":
+    if manifest.get("kind") in ("library", "models"):
         return verify_library(args, base, fork, out, manifest)
     problems += validate(manifest, json.loads(SCHEMA.read_bytes()))
     if problems:
@@ -1673,6 +1818,8 @@ def record_library(candidate, packages, plan, olib, key, tool):
                     problems.append(f"the archive holds {name}, which the release does not list")
     if contents.get("id") != plan["id"] or contents.get("license") != plan["license"] or contents.get("source") != plan["source"]:
         problems.append("the archive's id, license or source is not the plan's")
+    if contents.get("modelsFor") != plan.get("modelsFor"):
+        problems.append(f"the archive's modelsFor is {json.dumps(contents.get('modelsFor'))}, not the plan's {json.dumps(plan.get('modelsFor'))}")
     size = olib.stat().st_size
     if size > MAX_BESIDE:
         problems.append(f"the archive is {size} bytes, too large to go beside its record: give it an https:// `url` by hand")

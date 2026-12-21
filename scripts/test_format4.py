@@ -193,5 +193,41 @@ class Format4ImportTests(unittest.TestCase):
             self.assertIsNone(self.imp.old_init_library(td, "org.oscairn.other", "0.10.3", olib=olib, dest=td / "out2"))
 
 
+    VOICING = {"format": "oscairn.type", "version": 1, "id": "org.oscairn.organ.voicing", "name": "Voicing", "plural": "Voicings",
+               "recognize": {"folder": ".ovoicing", "document": "voicing.json", "format": "org.oscairn.organ.voicing"},
+               "storage": "managed", "folder": "Voicings", "identity": "id", "fields": []}
+
+    def test_managed_type_reads_a_model_type_and_refuses_others(self):
+        t = self.imp.managed_type(json.dumps(self.VOICING).encode(), "org.oscairn.organ")
+        self.assertEqual(t, {"id": "org.oscairn.organ.voicing", "folder": "Voicings", "suffix": ".ovoicing", "document": "voicing.json",
+                             "format": "org.oscairn.organ.voicing", "version": 0})
+        self.assertEqual(self.imp.managed_type(json.dumps({**self.VOICING, "recognize": {**self.VOICING["recognize"], "version": 2}}).encode(), "org.oscairn.organ")["version"], 2)
+        for case, body, owner in (
+            ("another package's type", self.VOICING, "org.oscairn.effects"),
+            ("a content type", {**self.VOICING, "storage": "content"}, "org.oscairn.organ"),
+            ("a suffix over 16 characters", {**self.VOICING, "recognize": {**self.VOICING["recognize"], "folder": ".o" + "x" * 15}}, "org.oscairn.organ"),
+            ("a document path", {**self.VOICING, "recognize": {**self.VOICING["recognize"], "document": "../voicing.json"}}, "org.oscairn.organ"),
+            ("a document version 0", {**self.VOICING, "recognize": {**self.VOICING["recognize"], "version": 0}}, "org.oscairn.organ"),
+            ("a folder that climbs out", {**self.VOICING, "folder": ".."}, "org.oscairn.organ"),
+            ("an ID in capitals", {**self.VOICING, "id": "org.oscairn.organ.Voicing"}, "org.oscairn.organ"),
+        ):
+            self.assertIsNone(self.imp.managed_type(json.dumps(body).encode(), owner), case)
+        self.assertIsNone(self.imp.managed_type(b"{not json", "org.oscairn.organ"))
+
+    def test_model_items_follow_their_type(self):
+        t = self.imp.managed_type(json.dumps({**self.VOICING, "recognize": {**self.VOICING["recognize"], "version": 2}}).encode(), "org.oscairn.organ")
+        types = {t["id"]: ("org.oscairn.organ", "0.5.0", t)}
+        doc = lambda **over: json.dumps({"format": "org.oscairn.organ.voicing", "version": 2, "info": {"id": "b3", "name": "B3"}, **over})
+        with tempfile.TemporaryDirectory() as td:
+            tree = Path(td)
+            (tree / "Voicings" / "B3.ovoicing").mkdir(parents=True)
+            (tree / "Voicings" / "B3.ovoicing" / "voicing.json").write_text(doc())
+            self.assertEqual(self.imp.model_item_problems(tree, types), [])
+            (tree / "Voicings" / "B3.ovoicing" / "voicing.json").write_text(doc(version=1))
+            self.assertEqual(len(self.imp.model_item_problems(tree, types)), 1)
+            self.assertIn("version is not 2", self.imp.model_item_problems(tree, types)[0])
+            self.assertIn("not an item of a type", self.imp.model_item_problems(tree, {})[0])
+
+
 if __name__ == "__main__":
     unittest.main()
