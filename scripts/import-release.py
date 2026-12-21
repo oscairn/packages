@@ -1575,6 +1575,71 @@ def _extract_format4_init(olib, package_id, dest):
     return out, items[0]["id"]
 
 
+def _upgrade_sound_v8_to_v9(doc, node_files):
+    """Upgrades an oscairn.sound v8 document (without `dependencies`) to v9 with `dependencies: {"items": []}`
+    and recomputes `info.hash` over the document and its `nodes/` files."""
+    new_doc = {}
+    inserted = False
+    for k, v in doc.items():
+        new_doc[k] = 9 if k == "version" else v
+        if k == "libraries":
+            new_doc["dependencies"] = {"items": []}
+            inserted = True
+    if not inserted:
+        new_doc["dependencies"] = {"items": []}
+    compact = lambda d: json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if isinstance(new_doc.get("info"), dict):
+        summary = compact({**new_doc, "info": None}).replace(',"info":null', ',"info":', 1) + "\n\n"
+        summary += "".join(f"{rel} {hashlib.sha256(body).hexdigest()}\n" for rel, body in sorted(node_files))
+        new_doc["info"] = {**new_doc["info"], "hash": hashlib.sha256(summary.encode("utf-8")).hexdigest()}
+    return (compact(new_doc) + "\n").encode("utf-8")
+
+
+def upgrade_init_sound_v8(olib, dest):
+    """If `olib` holds any `Sounds/*.osound/sound.json` with format `oscairn.sound`, version 8, and no
+    `dependencies` key, writes a temporary copy under `dest` with each such Sound upgraded to v9
+    (`dependencies: {"items": []}`, updated `info.hash`, and updated `library.json` `files` SHA-256)
+    and returns its path. Otherwise returns `olib` unchanged."""
+    with zipfile.ZipFile(olib) as z:
+        entries = [(info, z.read(info)) for info in z.infolist() if not info.is_dir()]
+    by_name = {info.filename: body for info, body in entries}
+    upgraded = {}
+    for info, body in entries:
+        parts = info.filename.split("/")
+        if len(parts) != 3 or parts[0] != "Sounds" or not parts[1].endswith(".osound") or parts[2] != "sound.json":
+            continue
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and doc.get("format") == "oscairn.sound" and doc.get("version") == 8 and "dependencies" not in doc:
+            prefix = f"{parts[0]}/{parts[1]}/nodes/"
+            node_files = [(name[len(prefix):], data) for name, data in by_name.items() if name.startswith(prefix)]
+            upgraded[info.filename] = _upgrade_sound_v8_to_v9(doc, node_files)
+    if not upgraded:
+        return olib
+    manifest_bytes = None
+    if "library.json" in by_name:
+        manifest = json.loads(by_name["library.json"])
+        if isinstance(manifest.get("files"), dict):
+            for name, body in upgraded.items():
+                manifest["files"][name] = hashlib.sha256(body).hexdigest()
+        manifest_bytes = (json.dumps(manifest, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / f"{olib.stem}-v9.olib"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as oz:
+        for info, body in entries:
+            if info.filename == "library.sig":
+                continue
+            if info.filename == "library.json" and manifest_bytes is not None:
+                oz.writestr("library.json", manifest_bytes)
+            elif info.filename in upgraded:
+                oz.writestr(info.filename, upgraded[info.filename])
+            else:
+                oz.writestr(info.filename, body)
+    return out
+
+
 def old_init_library(packages, package_id, version, olib=None, dest=None):
     """The init library this repository publishes for `version` of the package (packages/<id>.init/<version>.json and its
     archive beside it, or the embedded `<id>.init` library part in a format 4 `olib` extracted under `dest`), or None
@@ -1585,7 +1650,10 @@ def old_init_library(packages, package_id, version, olib=None, dest=None):
     record = folder / f"{version}.json"
     if not record.is_file() or record.is_symlink():
         if olib is not None and dest is not None:
-            return _extract_format4_init(olib, package_id, dest)
+            extracted = _extract_format4_init(olib, package_id, dest)
+            if extracted is None:
+                return None
+            return upgrade_init_sound_v8(extracted[0], dest), extracted[1]
         return None
     try:
         archive = json.loads(record.read_bytes())["archive"]
@@ -1608,7 +1676,7 @@ def old_init_library(packages, package_id, version, olib=None, dest=None):
         raise Refused(f"{olib}: library.json cannot be read: {e}")
     if not (isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) and items[0].get("kind") == "sound" and isinstance(items[0].get("id"), str)):
         raise Refused(f"{olib}: library.json's items are not exactly one Sound")
-    return olib, items[0]["id"]
+    return (upgrade_init_sound_v8(olib, dest) if dest is not None else olib), items[0]["id"]
 
 
 def state_check(args):
