@@ -1,0 +1,26 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.va.yamaha",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Yamaha AN-X virtual analog model for Oscairn VA.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "synth",
+    "va",
+    "yamaha"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/va",
+    "revision": "54bff9e1ea2d14b5e79cea101f200cbf9dbd711c"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "856b643631385ea35e91c3405a5c5bea1be7a68a4970da0eb2cafd8e7b44f629",
+    "size": 37916
+  },
+  "yanked": null
+}
