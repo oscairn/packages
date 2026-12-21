@@ -1214,6 +1214,65 @@ def main(tool, plugin_check=None):
         check(got is not None and got["plugins"]["org.oscairn.arpeggiator"].get("note") == "nothing to check" and got["plugins"]["org.oscairn.arpeggiator"]["skipped"] == [],
               "a range with no published version is recorded as nothing to check: " + why)
 
+        # state-check upgrades older published init libraries carrying oscairn.sound v8 to v9 in a temp copy,
+        # without touching the original archive; v9 init libraries are left untouched and byte-identical.
+        with tempfile.TemporaryDirectory() as scratch:
+            scratch_path = Path(scratch)
+            sound_folder = "Sounds/Init 91e9472ca6d0e6ac.osound"
+            sound_path = f"{sound_folder}/sound.json"
+            node_snap_path = f"{sound_folder}/nodes/node-1/snapshot"
+            node_state_path = f"{sound_folder}/nodes/node-1/state/state.clap"
+            node_snap, node_state = b"state 1\n", b"fake-clap-state"
+            v8_doc = {
+                "format": "oscairn.sound", "version": 8,
+                "info": {"id": "91e9472ca6d0e6ac", "name": "Init", "description": "", "tags": [], "color": "",
+                         "revision": "0123456789abcdef", "parent": "", "hash": "0" * 64, "origin": None},
+                "libraries": [], "nodes": [], "wires": [], "part": {"chain": [], "splits": []},
+                "mappings": [], "controls": [], "assignments": [], "lock": {"plugins": []},
+            }
+            v8_sound_bytes = (json.dumps(v8_doc, separators=(",", ":")) + "\n").encode()
+            v8_manifest = {
+                "format": "oscairn.library", "version": 3, "id": "org.oscairn.sampler.init", "name": "Init",
+                "kind": "library", "license": "MIT", "source": {}, "plugins": [],
+                "items": [{"kind": "sound", "id": "91e9472ca6d0e6ac", "name": "Init", "path": sound_folder}],
+                "files": {
+                    node_snap_path: hashlib.sha256(node_snap).hexdigest(),
+                    node_state_path: hashlib.sha256(node_state).hexdigest(),
+                    sound_path: hashlib.sha256(v8_sound_bytes).hexdigest(),
+                },
+            }
+            v8_olib = scratch_path / "init-v8.olib"
+            with zipfile.ZipFile(v8_olib, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("library.json", json.dumps(v8_manifest, separators=(",", ":")) + "\n")
+                z.writestr(node_snap_path, node_snap)
+                z.writestr(node_state_path, node_state)
+                z.writestr(sound_path, v8_sound_bytes)
+            v8_before = v8_olib.read_bytes()
+            upgraded_olib = module.upgrade_init_sound_v8(v8_olib, scratch_path / "out")
+            check(upgraded_olib != v8_olib and v8_olib.read_bytes() == v8_before,
+                  "v8 init library upgrade writes a temp copy and never touches the original")
+            with zipfile.ZipFile(upgraded_olib) as z:
+                up_manifest = json.loads(z.read("library.json"))
+                up_sound_bytes = z.read(sound_path)
+                up_sound = json.loads(up_sound_bytes)
+                up_keys = list(up_sound.keys())
+            expected_summary = (
+                json.dumps({**up_sound, "info": None}, separators=(",", ":"), ensure_ascii=False, allow_nan=False).replace(',"info":null', ',"info":', 1)
+                + "\n\n"
+                + f"node-1/snapshot {hashlib.sha256(node_snap).hexdigest()}\n"
+                + f"node-1/state/state.clap {hashlib.sha256(node_state).hexdigest()}\n"
+            )
+            expected_hash = hashlib.sha256(expected_summary.encode("utf-8")).hexdigest()
+            check(up_sound["version"] == 9 and up_sound["dependencies"] == {"items": []}
+                  and up_keys.index("dependencies") == up_keys.index("libraries") + 1
+                  and up_sound["info"]["hash"] == expected_hash
+                  and up_manifest["files"][sound_path] == hashlib.sha256(up_sound_bytes).hexdigest(),
+                  "v8 init library upgrades to v9 with dependencies, recomputed info.hash, and updated library.json sha256: " + str(up_sound))
+            v9_before = upgraded_olib.read_bytes()
+            v9_again = module.upgrade_init_sound_v8(upgraded_olib, scratch_path / "out2")
+            check(v9_again == upgraded_olib and v9_again.read_bytes() == v9_before,
+                  "a v9 init library is left untouched and byte-identical")
+
         # Malformed claims are refused by verify, which writes no plan and no sign.sh: nothing is signed.
         for case, change, wanted in (
                 ("an opensStateFrom that is not a dotted number", claiming(opens="0.1.x"), "opensStateFrom does not match"),
