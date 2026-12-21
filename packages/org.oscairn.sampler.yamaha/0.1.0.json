@@ -1,0 +1,26 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.sampler.yamaha",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Yamaha AWM2 sample-playback model for Oscairn Sampler.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "synth",
+    "sampler",
+    "yamaha"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/sampler",
+    "revision": "3bdc3edf9dc21fbf6b6a412405036ec5fef9653d"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "895c15b024a37185b9c667fb1da562b5b3f846f52ab3b993b6f902e230910994",
+    "size": 38506
+  },
+  "yanked": null
+}
