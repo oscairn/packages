@@ -1,0 +1,26 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.effects.yamaha",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Yamaha VCM Rotary Speaker and Rotary Speaker 1/2 models for Oscairn Rotary.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "effects",
+    "rotary",
+    "yamaha"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/effects",
+    "revision": "6d2fc486d5851210436fa03aeec134b1a8664982"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "882c72a297b41ba58792c2558a181d44ae314db1240f32b9a6517de2adf98457",
+    "size": 54501
+  },
+  "yanked": null
+}
