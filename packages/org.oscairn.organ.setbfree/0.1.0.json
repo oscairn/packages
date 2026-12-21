@@ -1,0 +1,27 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.organ.setbfree",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "setBfree tonewheel voicing model for Oscairn Organ.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "organ",
+    "voicing",
+    "tonewheel",
+    "setBfree"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/organ",
+    "revision": "4614adb9490c2680854053840a6b7b7d87044d0f"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "2372689cff0db97084b9ba5ba21249dee486dbd086fb105b81f75ceaeef5ea6f",
+    "size": 38420
+  },
+  "yanked": null
+}
