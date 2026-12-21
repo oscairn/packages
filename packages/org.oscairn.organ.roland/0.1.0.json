@@ -1,0 +1,27 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.organ.roland",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Roland VTW tonewheel voicing model for Oscairn Organ.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "organ",
+    "voicing",
+    "tonewheel",
+    "Roland"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/organ",
+    "revision": "4614adb9490c2680854053840a6b7b7d87044d0f"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "6081a1f1e6ba7663640cc41e7040295c5f0f45554fd4083598bd18113223ce1c",
+    "size": 41321
+  },
+  "yanked": null
+}
