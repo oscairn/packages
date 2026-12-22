@@ -121,9 +121,9 @@ jobs:
 
       - name: Play each plugin
         env:
-          PLATFORM: ${{ matrix.platform }}
+          BUILD_PLATFORM: ${{ matrix.platform }} # not PLATFORM, which MSVC's environment sets
           TOOL: ${{ steps.tools.outputs.dir }}/oscairn-plugin-check${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: python3 -I -X utf8 scripts/import-release.py plugin-check --candidate "$RUNNER_TEMP/candidate" --platform "$PLATFORM" --plugin-check "$TOOL"
+        run: python3 -I -X utf8 scripts/import-release.py plugin-check --candidate "$RUNNER_TEMP/candidate" --platform "$BUILD_PLATFORM" --plugin-check "$TOOL"
 
   state-check:
     # A release whose plugin claims opensStateFrom (oscairn RFC 0043): every version of it this repository
@@ -176,10 +176,10 @@ jobs:
 
       - name: Play each older version's states
         env:
-          PLATFORM: ${{ matrix.platform }}
+          BUILD_PLATFORM: ${{ matrix.platform }} # not PLATFORM, which MSVC's environment sets
           TOOL: ${{ steps.tools.outputs.dir }}/oscairn-plugin-check${{ runner.os == 'Windows' && '.exe' || '' }}
           OSCAIRN_PLUGIN_WORKER: ${{ steps.tools.outputs.dir }}/oscairn-plugin-worker${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: python3 -I -X utf8 scripts/import-release.py state-check --candidate "$RUNNER_TEMP/candidate" --platform "$PLATFORM" --plugin-check "$TOOL" --source "$GITHUB_WORKSPACE/source" --host-commit "$OSCAIRN_COMMIT" --packages .
+        run: python3 -I -X utf8 scripts/import-release.py state-check --candidate "$RUNNER_TEMP/candidate" --platform "$BUILD_PLATFORM" --plugin-check "$TOOL" --source "$GITHUB_WORKSPACE/source" --host-commit "$OSCAIRN_COMMIT" --packages .
 
       - uses: actions/upload-artifact@v4
         with:
