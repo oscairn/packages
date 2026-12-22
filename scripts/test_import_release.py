@@ -621,6 +621,13 @@ def main(tool, plugin_check=None):
         refused("a plugin build inside", "is outside Sounds/, Samples/", data=library_of(extra={"Plugins/clap/x@1/linux-arm64/x.clap": b"x"}))
         refused("a manifest listing plugins", "lists plugins or an asset library", data=library_of(manifest=lambda m: m.update(plugins=[{"format": "clap", "id": "x", "version": "1", "name": "x", "builds": []}])))
         refused("assets outside the folders", "is outside Sounds/", data=library_of(extra={"Assets/abc/big.wav": b"x"}))
+        # Items/<type-id>/ is allowed inside an init library (batch-1221c contract).
+        release(change=with_init(data=library_of(extra={
+            "Items/org.oscairn.sample-types.sample/s.osp": b"sample",
+            "Items/org.oscairn.sample-types.waveform/w.owf": b"wave",
+        })))
+        _, result = verify()
+        check(result.returncode == 0, "an init library carrying Items/<type-id>/ samples and waveforms verifies: " + result.stdout + result.stderr)
         refused("a second library.json (a second library id)", "is not a library archive: it has an entry twice",
                 data=library_of(second_manifest={"format": "oscairn.library", "version": 3, "id": "org.evil.other", "name": "x", "kind": "library", "items": [], "plugins": [], "files": {}}))
         refused("entries that differ only in case", "differ only in case", data=library_of(extra={"Licenses/A": b"1", "Licenses/a": b"2"}))

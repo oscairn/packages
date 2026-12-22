@@ -228,6 +228,12 @@ class Format4ImportTests(unittest.TestCase):
         self.assertEqual(t, {"id": "org.oscairn.organ.voicing", "folder": "Voicings", "suffix": ".ovoicing", "document": "voicing.json",
                              "format": "org.oscairn.organ.voicing", "version": 0})
         self.assertEqual(self.imp.managed_type(json.dumps({**self.VOICING, "recognize": {**self.VOICING["recognize"], "version": 2}}).encode(), "org.oscairn.organ")["version"], 2)
+        items_voicing = {**self.VOICING, "folder": "Items/org.oscairn.organ.voicing"}
+        self.assertEqual(
+            self.imp.managed_type(json.dumps(items_voicing).encode(), "org.oscairn.organ"),
+            {"id": "org.oscairn.organ.voicing", "folder": "Items/org.oscairn.organ.voicing", "suffix": ".ovoicing",
+             "document": "voicing.json", "format": "org.oscairn.organ.voicing", "version": 0},
+        )
         for case, body, owner in (
             ("another package's type", self.VOICING, "org.oscairn.effects"),
             ("a content type", {**self.VOICING, "storage": "content"}, "org.oscairn.organ"),
@@ -235,6 +241,9 @@ class Format4ImportTests(unittest.TestCase):
             ("a document path", {**self.VOICING, "recognize": {**self.VOICING["recognize"], "document": "../voicing.json"}}, "org.oscairn.organ"),
             ("a document version 0", {**self.VOICING, "recognize": {**self.VOICING["recognize"], "version": 0}}, "org.oscairn.organ"),
             ("a folder that climbs out", {**self.VOICING, "folder": ".."}, "org.oscairn.organ"),
+            ("an Items folder that climbs out", {**self.VOICING, "folder": "Items/.."}, "org.oscairn.organ"),
+            ("an Items folder with extra depth", {**self.VOICING, "folder": "Items/org.oscairn.organ.voicing/extra"}, "org.oscairn.organ"),
+            ("an Items folder with no type id", {**self.VOICING, "folder": "Items/"}, "org.oscairn.organ"),
             ("an ID in capitals", {**self.VOICING, "id": "org.oscairn.organ.Voicing"}, "org.oscairn.organ"),
         ):
             self.assertIsNone(self.imp.managed_type(json.dumps(body).encode(), owner), case)
@@ -253,6 +262,32 @@ class Format4ImportTests(unittest.TestCase):
             self.assertEqual(len(self.imp.model_item_problems(tree, types)), 1)
             self.assertIn("version is not 2", self.imp.model_item_problems(tree, types)[0])
             self.assertIn("not an item of a type", self.imp.model_item_problems(tree, {})[0])
+
+    def test_model_items_support_items_type_id_folders(self):
+        items_voicing = {**self.VOICING, "folder": "Items/org.oscairn.organ.voicing",
+                         "recognize": {**self.VOICING["recognize"], "version": 2}}
+        t = self.imp.managed_type(json.dumps(items_voicing).encode(), "org.oscairn.organ")
+        self.assertIsNotNone(t)
+        types = {t["id"]: ("org.oscairn.organ", "0.5.0", t)}
+        doc = lambda **over: json.dumps({"format": "org.oscairn.organ.voicing", "version": 2, "info": {"id": "b3", "name": "B3"}, **over})
+        with tempfile.TemporaryDirectory() as td:
+            tree = Path(td)
+            item_dir = tree / "Items" / "org.oscairn.organ.voicing" / "B3.ovoicing"
+            item_dir.mkdir(parents=True)
+            (item_dir / "voicing.json").write_text(doc())
+            (item_dir / "tonewheels.bin").write_bytes(b"data")
+            self.assertEqual(self.imp.model_item_problems(tree, types), [])
+            # A file directly under Items/<type-id>/ (not inside <Entry>.<suffix>/) is refused clearly.
+            stray = tree / "Items" / "org.oscairn.organ.voicing" / "readme.txt"
+            stray.write_text("stray")
+            problems = self.imp.model_item_problems(tree, types)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("is not in an item folder", problems[0])
+            stray.unlink()
+            # An undeclared type under Items/<other-type-id>/<Entry>.<suffix>/ reports the 3-segment place.
+            unknown = self.imp.model_item_problems(tree, {})
+            self.assertEqual(len(unknown), 1)
+            self.assertIn("Items/org.oscairn.organ.voicing/B3.ovoicing is not an item of a type", unknown[0])
 
 
 if __name__ == "__main__":

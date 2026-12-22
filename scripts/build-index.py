@@ -264,19 +264,22 @@ def pieces(archive, manifest, cache):
                 except ValueError:
                     continue
                 if isinstance(declared, dict) and declared.get("handler") and isinstance(declared.get("folder"), str):
-                    kept.add(declared["folder"])
+                    folder = declared["folder"].strip("/")
+                    if folder:
+                        kept.add(folder)
         for info in z.infolist():
             if info.is_dir():
                 continue
             name, parts = info.filename, info.filename.split("/")
             build = next((p for p in ("/".join(parts[:k]) for k in range(len(parts), 0, -1)) if p in builds), None)
+            item = next((p for p in ("/".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)) if p in items), None)
             if name in ("library.json", "library.sig"):
                 key = ("file", name, None)
             elif build:
                 key = ("zip", build, builds[build])
-            elif "/".join(parts[:2]) in items:
-                key = ("zip", "/".join(parts[:2]), None)
-            elif (parts[0] == "Assets" and info.file_size >= MIN_SAMPLE) or (len(parts) == 2 and parts[0] in kept):
+            elif item:
+                key = ("zip", item, None)
+            elif (parts[0] == "Assets" and info.file_size >= MIN_SAMPLE) or (len(parts) >= 2 and "/".join(parts[:-1]) in kept):
                 key = ("file", name, None)
             else:
                 key = ("zip", parts[0], None)
