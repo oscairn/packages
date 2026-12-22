@@ -51,6 +51,10 @@ runs:
         path: ${{ runner.temp }}/oscairn-tools
         key: oscairn-sign-${{ runner.os }}-${{ runner.arch }}-${{ inputs.commit }}-${{ inputs.targets }}
 
+    - name: MSVC developer environment
+      if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
     - name: Build the tools
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -60,14 +64,21 @@ runs:
         TARGETS: ${{ inputs.targets }}
       run: |
         # The configure needs the Sampler's dependency
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev
-        else
-          pkgs=()
-          command -v ninja >/dev/null 2>&1 || pkgs+=(ninja)
-          brew list --versions libsndfile >/dev/null 2>&1 || pkgs+=(libsndfile)
-          if [ "${#pkgs[@]}" -gt 0 ]; then brew install "${pkgs[@]}"; fi
-        fi
+        options=()
+        exe=""
+        case "$RUNNER_OS" in
+          Linux) sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev ;;
+          Windows)
+            command -v ninja || choco install ninja -y --no-progress
+            PATH="$(dirname "$(command -v cl)"):$PATH" # MSVC's link.exe before Git Bash's own
+            options=(-DOSCAIRN_POSIX_HOST=OFF) # what builds with MSVC (oscairn RFC 0041), the plugin check and worker among it
+            exe=.exe ;;
+          *)
+            pkgs=()
+            command -v ninja >/dev/null 2>&1 || pkgs+=(ninja)
+            brew list --versions libsndfile >/dev/null 2>&1 || pkgs+=(libsndfile)
+            if [ "${#pkgs[@]}" -gt 0 ]; then brew install "${pkgs[@]}"; fi ;;
+        esac
         git init -q "$RUNNER_TEMP/oscairn"
         cd "$RUNNER_TEMP/oscairn"
         git fetch -q --depth 1 "https://github.com/$REPOSITORY.git" "$COMMIT"
@@ -76,18 +87,18 @@ runs:
         # rustup (and rustup itself if missing), and the build then downloads nothing
         tools/install-rust.sh
         export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
-        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ${options[@]+"${options[@]}"}
         cmake --build build --target $TARGETS
         mkdir -p "$RUNNER_TEMP/oscairn-tools"
         for target in $TARGETS; do
           # oscairn_package_sign is the Rust oscairn-sign for package format 4 (RFC 0050);
           # oscairn-plugin-worker, which oscairn-plugin-check --state-from needs beside it, is built in build/core
           if [ "$target" = "oscairn_package_sign" ]; then
-            cp "build/package-cargo/release/oscairn-sign" "$RUNNER_TEMP/oscairn-tools/oscairn-sign-v4"
-          elif [ -f "build/core/control/$target" ]; then
-            cp "build/core/control/$target" "$RUNNER_TEMP/oscairn-tools/"
+            cp "build/package-cargo/release/oscairn-sign$exe" "$RUNNER_TEMP/oscairn-tools/oscairn-sign-v4$exe"
+          elif [ -f "build/core/control/$target$exe" ]; then
+            cp "build/core/control/$target$exe" "$RUNNER_TEMP/oscairn-tools/"
           else
-            cp "build/core/$target" "$RUNNER_TEMP/oscairn-tools/"
+            cp "build/core/$target$exe" "$RUNNER_TEMP/oscairn-tools/"
           fi
         done
 

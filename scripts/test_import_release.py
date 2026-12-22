@@ -75,6 +75,11 @@ def elf_too_new():
     return head + segments + b"".join(struct.pack("<QQ", t, v) for t, v in dynamic) + strings + need
 
 
+def pe(machine=0x8664, flags=0x2022, magic=0x20B):
+    """The start of a Windows PE file, an x86-64 DLL unless told otherwise."""
+    return b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<HHIIIHH", machine, 0, 0, 0, 0, 240, flags) + struct.pack("<H", magic) + bytes(238)
+
+
 def macho_clean():
     """A 64-bit arm64 Mach-O bundle loading only libSystem (no outside libraries or LC_RPATH)."""
     name = b"/usr/lib/libSystem.B.dylib"
@@ -272,17 +277,17 @@ def main(tool, plugin_check=None):
         check(result.returncode == 1 and "license MIT becomes GPL-3.0-or-later" in result.stderr, "and a changed license is still refused there: " + result.stderr)
 
         # A platform with no row is left out, said so, and the rest is imported; with no other build it is refused.
-        def with_windows(m):
-            m["builds"].append({"platform": "windows-x86_64", "file": "oscairn-arpeggiator-windows-x86_64.clap", "sha256": "0" * 64, "size": 9})
-        release(change=with_windows)  # its file is not served: a left-out build is never fetched
+        def with_intel_mac(m):
+            m["builds"].append({"platform": "macos-x86_64", "file": "oscairn-arpeggiator-macos-x86_64.clap", "sha256": "0" * 64, "size": 9})
+        release(change=with_intel_mac)  # its file is not served: a left-out build is never fetched
         candidate, result = verify()
         plan = json.loads((candidate / "plan.json").read_bytes())
-        check(result.returncode == 0 and "windows-x86_64 build not imported: no Oscairn host for that platform yet" in result.stdout,
+        check(result.returncode == 0 and "macos-x86_64 build not imported: no Oscairn host for that platform yet" in result.stdout,
               "a build for a platform with no row is left out, with a notice: " + result.stdout + result.stderr)
-        check([b["platform"] for b in plan["builds"]] == ["macos-arm64"] and plan["notImported"] == ["windows-x86_64"]
+        check([b["platform"] for b in plan["builds"]] == ["macos-arm64"] and plan["notImported"] == ["macos-x86_64"]
               and json.loads((candidate / "matrix.json").read_bytes()) == [{"platform": "macos-arm64", "runner": "macos-15"}]
-              and "windows" not in (candidate / "sign.sh").read_text() and not (candidate / "builds" / "windows-x86_64").exists()
-              and (candidate / "notice.txt").read_text().startswith("windows-x86_64 build not imported"),
+              and "macos-x86_64" not in (candidate / "sign.sh").read_text() and not (candidate / "builds" / "macos-x86_64").exists()
+              and (candidate / "notice.txt").read_text().startswith("macos-x86_64 build not imported"),
               "the plan, matrix and sign.sh do not have it")
         check(not (candidate / "notice.txt").read_text() == "" and (candidate / "notice.txt").exists(), "notice.txt says so")
         release()
@@ -290,11 +295,37 @@ def main(tool, plugin_check=None):
         check((candidate / "notice.txt").read_text() == "" and json.loads((candidate / "plan.json").read_bytes())["notImported"] == []
               and "not imported" not in result.stdout, "a release of known platforms has no notice")
 
-        def only_windows(m):
-            m["builds"][0]["platform"] = "windows-x86_64"
-        release(change=only_windows)
+        def only_intel_mac(m):
+            m["builds"][0]["platform"] = "macos-x86_64"
+        release(change=only_intel_mac)
         _, result = verify()
         check(result.returncode == 1 and "no build to import" in result.stderr, "a release with no importable build is refused: " + result.stderr)
+
+        # A Windows build: an x86-64 DLL verifies, played on a Windows runner, then signs and is recorded; anything else is refused.
+        release(build=pe(), build_platform="windows-x86_64")
+        candidate, result = verify()
+        check(result.returncode == 0 and json.loads((candidate / "matrix.json").read_bytes()) == [{"platform": "windows-x86_64", "runner": "windows-2025"}],
+              "a Windows build verifies, for a Windows runner: " + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
+        check(result.returncode == 0, "it signs: " + result.stdout + result.stderr)
+        windows_packages = temp / "packages-windows"
+        shutil.copytree(packages, windows_packages)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", windows_packages)
+        check(result.returncode == 0 and json.loads((windows_packages / "packages" / PREVIOUS.name / "0.1.5.json").read_bytes())["platforms"] == ["windows-x86_64"],
+              "and is recorded with its platform: " + result.stdout + result.stderr)
+        for case, bad, wanted in (("an ARM64 build", pe(machine=0xAA64), "is PE machine 0xaa64, not 0x8664"),
+                                  ("a 32-bit x86 build", pe(machine=0x14C, magic=0x10B), "is PE machine 0x14c, not 0x8664"),
+                                  ("a 32-bit image", pe(magic=0x10B), "is not a 64-bit (PE32+) image"),
+                                  ("a program", pe(flags=0x22), "is not a DLL"),
+                                  ("a macOS build", macho_clean(), "cannot be read: not a PE file"),
+                                  ("a DOS program", pe().replace(b"PE\0\0", b"NE\0\0"), "cannot be read: not a PE file"),
+                                  ("a header outside the file", b"MZ" + bytes(58) + struct.pack("<I", 0xFFFFFFF0), "cannot be read: not a PE file"),
+                                  ("a file cut in its header", pe()[:80], "cannot be read: "),
+                                  ("a file cut before its header", b"MZ", "cannot be read: ")):
+            release(build=bad, build_platform="windows-x86_64")
+            _, result = verify()
+            check(result.returncode == 1 and f"windows-x86_64 build oscairn-arpeggiator-windows-x86_64.clap {wanted}" in result.stderr,
+                  f"{case} as the Windows build is refused: " + result.stderr)
 
         release(build=macho_with_rpath())
         _, result = verify()
@@ -1226,6 +1257,24 @@ def main(tool, plugin_check=None):
                 return None, str(e)
         got, why = claim_record("0.1.3", "linux-riscv")
         check(got is None and "every version in the claim's range was skipped" in why and "no linux-riscv build" in why, "a range whose versions were all skipped is not recorded as nothing to check: " + why)
+        # A platform the package had no build for before has nothing older to check there, as long as another platform checks the range.
+        new_platform = temp / "claim-new-platform"
+        shutil.copytree(checked_candidate, new_platform)
+        new_plan = json.loads((new_platform / "plan.json").read_bytes())
+        new_plan["builds"].append({**new_plan["builds"][0], "platform": "windows-x86_64"})
+        (new_platform / "plan.json").write_text(json.dumps(new_plan))
+        on_windows = lambda held: run(sys.executable, "-I", SCRIPT, "state-check", "--candidate", new_platform, "--platform", "windows-x86_64", "--plugin-check", stand_in,
+                                      "--source", good, "--host-commit", "a" * 40, "--packages", held)
+        result = on_windows(claims_packages)
+        check(result.returncode == 0 and "0.1.3: not checked here (no windows-x86_64 build)" in result.stdout, "the first release on a platform passes its state check there: " + result.stdout + result.stderr)
+        got = module.state_checks(new_platform, new_plan, claims_packages, "a" * 40)["plugins"]["org.oscairn.arpeggiator"]
+        check(got["versions"] == ["0.1.3"] and got["skipped"] == [{"version": "0.1.3", "reason": "no windows-x86_64 build"}], "and its record says what was skipped: " + json.dumps(got))
+        had_windows = temp / "packages-had-windows"
+        shutil.copytree(claims_packages, had_windows)
+        had_record = had_windows / "packages" / PREVIOUS.name / "0.1.4.json"
+        had_record.write_text(json.dumps({**json.loads(had_record.read_bytes()), "platforms": ["macos-arm64", "windows-x86_64"]}))
+        result = on_windows(had_windows)
+        check(result.returncode == 1 and "every version in the claim's range was skipped" in result.stderr, "a platform the package had before is still refused when nothing was checked: " + result.stderr)
         got, why = claim_record("0.1.4", "macos-arm64")
         check(got is not None and got["plugins"]["org.oscairn.arpeggiator"].get("note") == "nothing to check" and got["plugins"]["org.oscairn.arpeggiator"]["skipped"] == [],
               "a range with no published version is recorded as nothing to check: " + why)
