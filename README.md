@@ -321,13 +321,12 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    Libraries are read from the files here: a macOS build only `/usr/lib/` and `/System/` and no
    `LC_RPATH`; a Linux build only Oscairn's
    [Linux allowlist](https://github.com/oscairn/oscairn/blob/main/docs/plugin-porting.md#the-linux-allowlist),
-   no RPATH or RUNPATH, and no newer glibc or libstdc++ symbol version than the image's. A Windows
-   build must be a 64-bit x86-64 DLL; which libraries it imports is not checked.
+   no RPATH or RUNPATH, and no newer glibc or libstdc++ symbol version than the image's.
 2. **plugin-check** plays each plugin with `oscairn-plugin-check`, built at `OSCAIRN_COMMIT`, on
    its platform's runner: `macos-15` for `macos-arm64`, `ubuntu-24.04-arm` for `linux-arm64`,
-   `ubuntu-24.04` for `linux-x86_64`, `windows-2025` for `windows-x86_64`.
+   `ubuntu-24.04` for `linux-x86_64`.
    Another platform is another row in `PLATFORMS` in the script. A release's build for a platform
-   with no row (`macos-x86_64` today) is left out:
+   with no row (`windows-x86_64` today: Oscairn has no Windows host to load it in) is left out:
    it is not fetched, not in the archive and not in the record's `platforms`, and the run's
    summary, the candidate's `notice.txt` and the pull request say "<platform> build not imported:
    no Oscairn host for that platform yet". A release with no build left to import is refused.
@@ -344,8 +343,7 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    holds several plugins, `tests/states/<plugin id>/<version>/*.state`). A version with no saved states,
    or a state that does not open, refuses the import before signing. `record` writes what was checked and
    the host commit into the record as `stateChecked` (the versions checked, those skipped with the reason,
-   or "nothing to check"). On a platform no release of the package here has a build for, every older version is
-   skipped and that is accepted, as long as another platform checked the range. `record` recomputes from `packages/` which published versions fall in the claim's range
+   or "nothing to check"). `record` recomputes from `packages/` which published versions fall in the claim's range
    on each platform and refuses a claim unless each was checked with at least one state, with the pinned host
    commit. Each state-check artifact goes into a folder of its own and only its one validated result file is
    copied into the candidate; the **sign** job makes the candidate again from the release before signing and

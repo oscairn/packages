@@ -11,7 +11,7 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         Fetches the manifest and its files into <candidate>, and checks: the manifest against the
         schema; every file's SHA-256 and size; the source is an allowed Oscairn plugin repository and the tag is
         source.revision there; each build's libraries (Mach-O and ELF read here, so on any
-        machine; of a Windows build only that it is an x86-64 DLL); the license and license files are the package's last release's. Writes
+        machine); the license and license files are the package's last release's. Writes
         plan.json, matrix.json (a runner for each platform) and sign.sh (the commands that sign
         it, for signing by hand). A build for a platform PLATFORMS has no row for (no Oscairn host
         to play it on) is left out of the candidate and said so, in the output, notice.txt and
@@ -89,12 +89,11 @@ FORKS = {f"https://github.com/oscairn/{name}" for name in ("dexed", "surge", "sf
 # First-party plugins, not forks.
 FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects")}
 # One row per platform: the runner plugin-check runs on, and the binary a build must be
-# (Mach-O CPU type, ELF machine or PE machine). Another platform is another row.
+# (Mach-O CPU type or ELF machine). Another platform is another row.
 PLATFORMS = {
     "macos-arm64": {"runner": "macos-15", "macho": 0x0100000C},
     "linux-arm64": {"runner": "ubuntu-24.04-arm", "elf": 183},
     "linux-x86_64": {"runner": "ubuntu-24.04", "elf": 62},
-    "windows-x86_64": {"runner": "windows-2025", "pe": 0x8664},
 }
 # Oscairn's Linux allowlist (oscairn docs/plugin-porting.md, "The Linux allowlist"): what every
 # image carries, and the newest glibc and libstdc++ symbol versions every image has.
@@ -322,29 +321,11 @@ def elf_problems(data, machine):
     return list(dict.fromkeys(problems))  # a version libc.so.6 and libm.so.6 both give is said once
 
 
-def pe_problems(data, machine):
-    """A Windows build must be a 64-bit DLL for `machine`. The libraries it imports are not checked: Oscairn has no allowlist for Windows."""
-    if data[:2] != b"MZ":
-        raise ValueError("not a PE file")
-    at, = struct.unpack_from("<I", data, 0x3C)
-    if data[at:at + 4] != b"PE\0\0":
-        raise ValueError("not a PE file")
-    file_machine, flags, magic = *struct.unpack_from("<H", data, at + 4), *struct.unpack_from("<HH", data, at + 22)
-    problems = [] if file_machine == machine else [f"is PE machine {file_machine:#x}, not {machine:#x}"]
-    if magic != 0x20B:
-        problems.append("is not a 64-bit (PE32+) image")
-    if not flags & 0x2000:
-        problems.append("is not a DLL")
-    return problems
-
-
 def library_problems(path, platform):
     row = PLATFORMS[platform]
     data = path.read_bytes()  # shortcut: whole build in memory, fine below MAX_FILE on a runner; stream it if builds grow
     try:
-        if "macho" in row:
-            return macho_problems(data, row["macho"])
-        return pe_problems(data, row["pe"]) if "pe" in row else elf_problems(data, row["elf"])
+        return macho_problems(data, row["macho"]) if "macho" in row else elf_problems(data, row["elf"])
     except (ValueError, struct.error) as e:
         return [f"cannot be read: {e}"]
 
@@ -1791,11 +1772,6 @@ def old_init_library(packages, package_id, version, olib=None, dest=None):
     return (upgrade_init_sound_v8(olib, dest) if dest is not None else olib), items[0]["id"]
 
 
-def new_platform(packages, package_id, platform):
-    """No release of the package here has a build for the platform, so no older version can be checked on it."""
-    return not any(platform in json.loads(path.read_bytes()).get("platforms", []) for path in (packages / "packages" / package_id).glob("*.json"))
-
-
 def state_check(args):
     candidate, source, packages = Path(args.candidate).resolve(), Path(args.source), Path(args.packages)
     plan = json.loads((candidate / "plan.json").read_bytes())
@@ -1813,7 +1789,7 @@ def state_check(args):
             found, skipped = claim_range(packages, plan, p, args.platform, temp)
             for s in skipped:
                 print(f"{p['id']} {s['version']}: not checked here ({s['reason']})")
-            if skipped and not found and not new_platform(packages, plan["id"], args.platform):
+            if skipped and not found:
                 problems.append(f"{p['id']} on {args.platform}: every version in the claim's range was skipped, so nothing was checked")
             checked = []
             for version, (package_version, olib, inside) in sorted(found.items(), key=lambda x: dotted_key(x[0])):
@@ -1903,7 +1879,7 @@ def state_checks(candidate, plan, packages, host_commit):
                     problems.append(f"{name} does not check {pid} {p['version']} from {p['opensStateFrom']}")
                     continue
                 found, skipped = claim_range(packages, plan, p, b["platform"], Path(temp))
-                if skipped and not found and not new_platform(packages, plan["id"], b["platform"]):
+                if skipped and not found:
                     problems.append(f"{pid} on {b['platform']}: every version in the claim's range was skipped ({', '.join(s['version'] + ': ' + s['reason'] for s in skipped)}), so nothing was checked")
                 got = {c.get("version"): c for c in r["checked"] if isinstance(c, dict)}
                 if set(got) != set(found):
@@ -1916,9 +1892,6 @@ def state_checks(candidate, plan, packages, host_commit):
                 entry["versions"].update(found)
                 for s in skipped:
                     entry["skipped"].setdefault((s["version"], s["reason"]), None)
-    for pid, v in kept.items():  # a new platform has nothing older to check, but some platform must have
-        if v["skipped"] and not v["versions"]:
-            problems.append(f"{pid}: every version in the claim's range was skipped on every platform ({', '.join(f'{a}: {r}' for a, r in v['skipped'])}), so nothing was checked")
     if problems:
         raise Refused("\n".join(problems))
     plugins = {}
