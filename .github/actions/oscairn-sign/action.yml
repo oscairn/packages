@@ -70,6 +70,7 @@ runs:
           Linux) sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev ;;
           Windows)
             command -v ninja || choco install ninja -y --no-progress
+            PATH="$(dirname "$(command -v cl)"):$PATH" # MSVC's link.exe before Git Bash's own
             options=(-DOSCAIRN_POSIX_HOST=OFF) # what builds with MSVC (oscairn RFC 0041), the plugin check and worker among it
             exe=.exe ;;
           *) brew install ninja libsndfile ;;
