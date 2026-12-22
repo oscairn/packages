@@ -1,0 +1,24 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.sample-types",
+  "release": "1.0.2",
+  "publisher": "org.oscairn",
+  "summary": "The sample and waveform item types, for samplers and sample content",
+  "license": "MIT",
+  "tags": [
+    "types"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/oscairn",
+    "revision": "f965ab38e775c9d86283393a9792c9e43ba16539"
+  },
+  "archive": {
+    "path": "1.0.2.olib",
+    "sha256": "131c7c66f779ac73312daa3b2e831695a41ca2ced160b415d704ba34b9378a0d",
+    "size": 4836
+  },
+  "yanked": null
+}
