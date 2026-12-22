@@ -1621,46 +1621,88 @@ def _upgrade_sound_v8_to_v9(doc, node_files):
 
 def upgrade_init_sound_v8(olib, dest):
     """If `olib` holds any `Sounds/*.osound/sound.json` with format `oscairn.sound`, version 8, and no
-    `dependencies` key, writes a temporary copy under `dest` with each such Sound upgraded to v9
-    (`dependencies: {"items": []}`, updated `info.hash`, and updated `library.json` `files` SHA-256)
-    and returns its path. Otherwise returns `olib` unchanged."""
+    `dependencies` key, or any non-built-in `Types/<owner>/<file>.json` whose `folder` is not
+    `Items/<type-id>`, writes a temporary copy under `dest` with each such Sound upgraded to v9
+    (`dependencies: {"items": []}` and updated `info.hash`), each legacy item type's `folder` and
+    corresponding archive entries rewritten to `Items/<type-id>`, and `library.json` updated to match
+    (dropping `library.sig` if present), and returns its path. Otherwise returns `olib` unchanged."""
     with zipfile.ZipFile(olib) as z:
         entries = [(info, z.read(info)) for info in z.infolist() if not info.is_dir()]
     by_name = {info.filename: body for info, body in entries}
     upgraded = {}
+    folder_renames = {}
     for info, body in entries:
         parts = info.filename.split("/")
-        if len(parts) != 3 or parts[0] != "Sounds" or not parts[1].endswith(".osound") or parts[2] != "sound.json":
-            continue
-        try:
-            doc = json.loads(body)
-        except ValueError:
-            continue
-        if isinstance(doc, dict) and doc.get("format") == "oscairn.sound" and doc.get("version") == 8 and "dependencies" not in doc:
-            prefix = f"{parts[0]}/{parts[1]}/nodes/"
-            node_files = [(name[len(prefix):], data) for name, data in by_name.items() if name.startswith(prefix)]
-            upgraded[info.filename] = _upgrade_sound_v8_to_v9(doc, node_files)
-    if not upgraded:
+        if len(parts) == 3 and parts[0] == "Sounds" and parts[1].endswith(".osound") and parts[2] == "sound.json":
+            try:
+                doc = json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(doc, dict) and doc.get("format") == "oscairn.sound" and doc.get("version") == 8 and "dependencies" not in doc:
+                prefix = f"{parts[0]}/{parts[1]}/nodes/"
+                node_files = [(name[len(prefix):], data) for name, data in by_name.items() if name.startswith(prefix)]
+                upgraded[info.filename] = _upgrade_sound_v8_to_v9(doc, node_files)
+        elif len(parts) == 3 and parts[0] == "Types" and parts[1] and parts[2].endswith(".json"):
+            try:
+                doc = json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(doc, dict):
+                type_id = doc.get("id")
+                folder = doc.get("folder")
+                if (
+                    isinstance(type_id, str)
+                    and type_id
+                    and not type_id.startswith("oscairn.")
+                    and isinstance(folder, str)
+                    and folder
+                    and folder != f"Items/{type_id}"
+                ):
+                    new_folder = f"Items/{type_id}"
+                    folder_renames[folder] = new_folder
+                    new_doc = {**doc, "folder": new_folder}
+                    upgraded[info.filename] = (
+                        json.dumps(new_doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n"
+                    ).encode("utf-8")
+    if not upgraded and not folder_renames:
         return olib
+    sorted_renames = sorted(folder_renames.items(), key=lambda kv: len(kv[0]), reverse=True)
+
+    def _rewrite_path(path):
+        for old_folder, new_folder in sorted_renames:
+            prefix = f"{old_folder}/"
+            if path.startswith(prefix):
+                return f"{new_folder}/{path[len(prefix):]}"
+        return path
+
     manifest_bytes = None
     if "library.json" in by_name:
         manifest = json.loads(by_name["library.json"])
         if isinstance(manifest.get("files"), dict):
+            new_files = {}
+            for name, digest in manifest["files"].items():
+                new_name = _rewrite_path(name)
+                new_files[new_name] = hashlib.sha256(upgraded[name]).hexdigest() if name in upgraded else digest
             for name, body in upgraded.items():
-                manifest["files"][name] = hashlib.sha256(body).hexdigest()
+                new_name = _rewrite_path(name)
+                if new_name not in new_files:
+                    new_files[new_name] = hashlib.sha256(body).hexdigest()
+            manifest["files"] = new_files
+        if isinstance(manifest.get("items"), list):
+            for item in manifest["items"]:
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    item["path"] = _rewrite_path(item["path"])
         manifest_bytes = (json.dumps(manifest, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     dest.mkdir(parents=True, exist_ok=True)
-    out = dest / f"{olib.stem}-v9.olib"
+    out = dest / f"{olib.stem}-upgraded.olib"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as oz:
         for info, body in entries:
             if info.filename == "library.sig":
                 continue
             if info.filename == "library.json" and manifest_bytes is not None:
                 oz.writestr("library.json", manifest_bytes)
-            elif info.filename in upgraded:
-                oz.writestr(info.filename, upgraded[info.filename])
             else:
-                oz.writestr(info.filename, body)
+                oz.writestr(_rewrite_path(info.filename), upgraded.get(info.filename, body))
     return out
 
 
