@@ -32,7 +32,7 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         schemas/model-release.schema.json, oscairn RFC 0052) have no build and nothing to play. A model
         package's one library part is a zip of item folders, each refused unless a package here declares
         its type (Types/<that package's id>/ in its archive) and the item's document keeps that type's
-        rules; it names its plugin's package in modelsFor, a soft relation and not a dependency. Each
+        rules, and of the samples and waveforms they play (KEPT_TYPES), each file named by its id; it names its plugin's package in modelsFor, a soft relation and not a dependency. Each
         package of a source repository has its own tag prefix (<prefix>-vX.Y.Z) and one manifest per release.
     import-release.py plugin-check --candidate <candidate> --platform <p> --plugin-check <tool>
         Plays each plugin of that platform's build through oscairn-plugin-check, on that platform
@@ -947,6 +947,25 @@ def valid_type_folder(folder):
     return False
 
 
+# The types a handler of Oscairn's keeps, whose files a model package may carry beside its items: {type ID: (handler, extension)}.
+KEPT_TYPES = {"org.oscairn.sample-types.sample": ("sample", ".osp"), "org.oscairn.sample-types.waveform": ("waveform", ".owf")}
+
+
+def kept_type(body, owner):
+    """A type manifest's rules when it is `owner`'s and one of KEPT_TYPES, declared as oscairn declares it; None for anything else."""
+    try:
+        t = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(t, dict) or not isinstance(t.get("id"), str) or t["id"] not in KEPT_TYPES or not t["id"].startswith(owner + "."):
+        return None
+    handler, extension = KEPT_TYPES[t["id"]]
+    if (t.get("format"), t.get("version"), t.get("storage"), t.get("identity"), t.get("handler"), t.get("folder"), t.get("recognize")) \
+            != ("oscairn.type", 1, "content", "content", handler, "Items/" + t["id"], {"extensions": [extension]}):
+        return None
+    return {"id": t["id"], "folder": t["folder"], "extension": extension}
+
+
 def managed_type(body, owner):
     """A type manifest's rules for a managed item, as oscairn's read_item_type checks them, when it is one
     of `owner`'s (its ID under the package's); None for anything else, which holds no model items."""
@@ -969,7 +988,7 @@ def managed_type(body, owner):
 
 
 def indexed_types(packages, temp):
-    """Each managed item type a package here declares (Types/<package id>/<name>.json in a library part of its
+    """Each managed item type, and each of KEPT_TYPES, a package here declares (Types/<package id>/<name>.json in a library part of its
     format 4 archive), from the newest release that declares it: {type ID: (package ID, release, rules)}."""
     found = {}
     for path in sorted((packages / "packages").glob("*/*.json"), key=lambda p: (p.parent.name, version_key(p.stem))):
@@ -998,7 +1017,7 @@ def indexed_types(packages, temp):
                                 body = pz.read(name)
                         else:
                             body = z.read(f"blobs/{f['sha256'][:2]}/{f['sha256']}")
-                        t = managed_type(body, owner) if hashlib.sha256(body).hexdigest() == f["sha256"] else None
+                        t = (managed_type(body, owner) or kept_type(body, owner)) if hashlib.sha256(body).hexdigest() == f["sha256"] else None
                         if t:
                             found[t["id"]] = (owner, path.stem, t)  # sorted by version, so the newest declaration wins
         except (Refused, OSError, zipfile.BadZipFile, KeyError, ValueError, TypeError, IndexError, AttributeError, EOFError, NotImplementedError, RuntimeError):
@@ -1009,12 +1028,20 @@ def indexed_types(packages, temp):
 def model_item_problems(tree, types):
     """What is refused in a model package's library tree: anything but item folders <type folder>/<name><suffix>/
     of a type a package here declares, each holding that type's document (a JSON object of the type's format,
-    an integer version, at that version when the type names one, and an info block with an id and a name)."""
+    an integer version, at that version when the type names one, and an info block with an id and a name), and
+    beside them the files of KEPT_TYPES, <type folder>/<64 hex digits><extension>. That name is the id of the
+    audio inside, not the file's SHA-256, so only its form is checked here; the device checks the id as it installs."""
     problems, items = [], {}
-    type_rules = [(t["folder"].split("/"), t) for _, _, t in types.values()]
+    type_rules = [(t["folder"].split("/"), t) for _, _, t in types.values() if "extension" not in t]
+    kept = [t for _, _, t in types.values() if "extension" in t]
     for path in sorted(p for p in tree.rglob("*") if p.is_file()):
         rel = path.relative_to(tree).as_posix()
         parts = rel.split("/")
+        keeper = next((t for t in kept if rel.startswith(t["folder"] + "/")), None)
+        if keeper:
+            if not re.fullmatch("[0-9a-f]{64}" + re.escape(keeper["extension"]), rel[len(keeper["folder"]) + 1:]):
+                problems.append(f"{rel} is not named <64 lowercase hex digits>{keeper['extension']}: {keeper['folder']}/ holds only such files")
+            continue
         if len(parts) < 3:
             problems.append(f"{rel} is not in an item folder (<type folder>/<name><suffix>/): a model package holds items and nothing else")
             continue
@@ -1064,7 +1091,7 @@ def verify_library(args, base, fork, out, manifest):
     """verify for a library-only release (manifest kind "library", schemas/library-release.schema.json):
     a tree of type manifests, no builds and no plugin, so nothing to play: matrix.json is empty. A model
     package (kind "models", schemas/model-release.schema.json) goes the same way: its one library part, a
-    zip of item folders of types packages here declare, and a soft modelsFor in place of dependencies."""
+    zip of item folders of types packages here declare (and their samples and waveforms), and a soft modelsFor in place of dependencies."""
     models = manifest.get("kind") == "models"
     problems = validate(manifest, json.loads((MODEL_SCHEMA if models else LIBRARY_SCHEMA).read_bytes()))
     if problems:

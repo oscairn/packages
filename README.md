@@ -427,11 +427,14 @@ checked against [`schemas/model-release.schema.json`](schemas/model-release.sche
   soft relation, not a dependency: there is no `dependencies`, and installing the models never fetches it.
 - `library` `{file, sha256, size}`: a zip of the one library part's tree, refused for any unsafe entry (as an
   `assets` part: no `..`, absolute path, backslash, hidden name, link, executable, duplicate or case clash).
-  It holds item folders only, `<type folder>/<name><suffix>/`, of a type that a package already here declares
+  It holds item folders, `<type folder>/<name><suffix>/`, of a type that a package already here declares
   (`Types/<that package's id>/` in its archive, managed, its ID under that package's): a type no package here
   declares is refused, as is a `Types/` of its own. Each item holds its type's document, a JSON object of the
   type's `format` with a whole-number `version` (the type's own, when it names one) and an `info` with an `id` and
-  a `name`.
+  a `name`. Beside its items it may hold the samples and waveforms they play, once `org.oscairn.sample-types` here
+  declares their types: `Items/org.oscairn.sample-types.sample/<id>.osp` and
+  `Items/org.oscairn.sample-types.waveform/<id>.owf`, the id 64 lowercase hex digits, and nothing else in those
+  folders. The id is of the audio inside, not the file's SHA-256, so the device checks it, as it installs.
 - `source.url` is one of Oscairn's plugin repositories, as for a plugin release.
 
 There is no build and no plugin-check. verify, sign and record go as for a library release, with

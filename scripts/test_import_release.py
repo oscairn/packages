@@ -817,7 +817,11 @@ def main(tool, plugin_check=None):
             "archive": {"path": "0.1.6.olib", "sha256": hashlib.sha256(arp_data).hexdigest(), "size": len(arp_data)}, "yanked": None}))
         pattern_doc = lambda **over: json.dumps({"format": "org.oscairn.arpeggiator.pattern", "version": 1,
                                                  "info": {"id": "up-1", "name": "Up", "tags": []}, "steps": [0, 4, 7], **over}).encode()
-        model_items = {"Patterns/Up.opattern/pattern.json": pattern_doc(), "Patterns/Up.opattern/groove.bin": b"groove"}
+        sample = "Items/org.oscairn.sample-types.sample/" + "a1" * 32 + ".osp"
+        model_items = {"Patterns/Up.opattern/pattern.json": pattern_doc(), "Patterns/Up.opattern/groove.bin": b"groove",
+                       sample: b"sample", "Items/org.oscairn.sample-types.waveform/" + "0f" * 32 + ".owf": b"waveform"}
+        # The published package that declares the sample and waveform types.
+        shutil.copytree(REPO / "packages" / "org.oscairn.sample-types", declaring / "packages" / "org.oscairn.sample-types", dirs_exist_ok=True)
 
         def zip_of(entries, symlink=None, executable=None):
             buf = io.BytesIO()
@@ -936,6 +940,11 @@ def main(tool, plugin_check=None):
                       symlink="Patterns/Up.opattern/link")
         model_refused("an executable file", "is not a plain file", where=fresh, entries={**model_items, "Patterns/Up.opattern/run": b"x"}, executable="Patterns/Up.opattern/run")
         model_refused("an executable's bytes", "is an executable file", where=fresh, entries={**model_items, "Patterns/Up.opattern/x.bin": b"\x7fELF" + bytes(60)})
+        model_refused("a sample not named by its id", "piano.osp is not named <64 lowercase hex digits>.osp", where=fresh,
+                      entries={**model_items, "Items/org.oscairn.sample-types.sample/piano.osp": b"x"})
+        model_refused("another file among the samples", "readme.txt is not named <64 lowercase hex digits>.osp", where=fresh,
+                      entries={**model_items, "Items/org.oscairn.sample-types.sample/readme.txt": b"x"})
+        model_refused("samples with no model", "holds no items", where=fresh, entries={sample: b"sample"})
         model_refused("a type of its own", "Types/org.oscairn.arpeggiator.phrases is not an item of a type", where=fresh,
                       entries={**model_items, f"Types/{model_id}/x.json": json.dumps(pattern_type).encode()})
         model_refused("a file beside the items", "Patterns/readme.txt is not in an item folder", where=fresh, entries={**model_items, "Patterns/readme.txt": b"x"})
