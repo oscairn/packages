@@ -111,7 +111,7 @@ MAX_LICENSE = 16 << 20
 INIT_MAX_BYTES = 8 << 20  # the archive, and its entries' sizes added up
 INIT_MAX_ENTRIES = 256
 PART_MAX_ENTRIES = 65536  # an assets or examples part zip (RFC 0050)
-INIT_FOLDERS = ("Sounds", "Samples", "Waveforms", "Types", "Licenses")  # no Plugins/, no Assets/
+INIT_FOLDERS = ("Sounds", "Samples", "Waveforms", "Items", "Types", "Licenses")  # no Plugins/, no Assets/
 MAX_SOUND = 4 << 20
 MAX_BESIDE = 95 * 2**20  # an archive beside its record: GitHub refuses files over 100 MiB
 PLUGIN_CHECK_SECONDS = 600
@@ -935,6 +935,18 @@ def write_sign_sh(out, plan):
 
 # Model packages (oscairn RFC 0052, "Model packages") -----------------------------------------
 
+def valid_type_folder(folder):
+    """A type manifest's folder: either a legacy 1-segment name or Items/<reverse-dns type-id>."""
+    if not isinstance(folder, str):
+        return False
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", folder):
+        return True
+    if folder.startswith("Items/"):
+        rest = folder[len("Items/"):]
+        return len(rest) <= 128 and bool(re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", rest))
+    return False
+
+
 def managed_type(body, owner):
     """A type manifest's rules for a managed item, as oscairn's read_item_type checks them, when it is one
     of `owner`'s (its ID under the package's); None for anything else, which holds no model items."""
@@ -945,8 +957,7 @@ def managed_type(body, owner):
     r = t.get("recognize") if isinstance(t, dict) else None
     if not (isinstance(r, dict) and t.get("format") == "oscairn.type" and t.get("version") == 1 and t.get("storage") == "managed"
             and t.get("identity") == "id" and isinstance(t.get("id"), str) and re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", t["id"])
-            and len(t["id"]) <= 128 and t["id"].startswith(owner + ".") and isinstance(t.get("folder"), str)
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", t["folder"])
+            and len(t["id"]) <= 128 and t["id"].startswith(owner + ".") and valid_type_folder(t.get("folder"))
             and isinstance(r.get("folder"), str) and re.fullmatch(r"\.[a-z0-9-]{1,15}", r["folder"])
             and isinstance(r.get("document"), str) and re.fullmatch(r"[^./][^/]{0,58}\.json", r["document"])
             and isinstance(r.get("format"), str) and 0 < len(r["format"]) <= 128):
@@ -1000,20 +1011,30 @@ def model_item_problems(tree, types):
     of a type a package here declares, each holding that type's document (a JSON object of the type's format,
     an integer version, at that version when the type names one, and an info block with an id and a name)."""
     problems, items = [], {}
+    type_rules = [(t["folder"].split("/"), t) for _, _, t in types.values()]
     for path in sorted(p for p in tree.rglob("*") if p.is_file()):
         rel = path.relative_to(tree).as_posix()
         parts = rel.split("/")
         if len(parts) < 3:
             problems.append(f"{rel} is not in an item folder (<type folder>/<name><suffix>/): a model package holds items and nothing else")
             continue
-        place = "/".join(parts[:2])
-        match = next((t for _, _, t in types.values() if t["folder"] == parts[0] and parts[1].endswith(t["suffix"]) and len(parts[1]) > len(t["suffix"])), None)
-        if match is None:
-            if place not in items:
-                problems.append(f"{place} is not an item of a type any package here declares: a model package's type must be declared by a package already in this repository")
-            items[place] = None
+        matched = None
+        for fparts, t in type_rules:
+            n = len(fparts)
+            if len(parts) >= n + 2 and parts[:n] == fparts and parts[n].endswith(t["suffix"]) and len(parts[n]) > len(t["suffix"]):
+                matched = ("/".join(parts[:n + 1]), t)
+                break
+        if matched is not None:
+            place, t = matched
+            items[place] = t
             continue
-        items[place] = match
+        if any(len(parts) < len(fparts) + 2 and parts[:len(fparts)] == fparts for fparts, _ in type_rules) or (parts[0] == "Items" and len(parts) < 4):
+            problems.append(f"{rel} is not in an item folder (<type folder>/<name><suffix>/): a model package holds items and nothing else")
+            continue
+        place = "/".join(parts[:3]) if parts[0] == "Items" and len(parts) >= 4 else "/".join(parts[:2])
+        if place not in items:
+            problems.append(f"{place} is not an item of a type any package here declares: a model package's type must be declared by a package already in this repository")
+        items[place] = None
     for place, t in sorted(items.items()):
         if t is None:
             continue

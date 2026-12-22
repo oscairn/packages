@@ -470,6 +470,35 @@ def main(tool):
         listed = {p["path"]: p["type"] for p in builder.pieces(held, {"plugins": [], "items": []}, temp / "cache-held")}
         check(listed.get(sample) == "file" and listed.get("Assets") == "zip" and small not in listed,
               "a sample in a handler's folder is a piece of its own at 4 KiB, a small file under Assets/ shares its folder's: " + str(listed))
+
+        # Multi-segment Items/<type-id> folders: both handler-kept files and manifest items work.
+        held_items = temp / "items-samples.olib"
+        item_sample = "Items/org.oscairn.sample-types.sample/" + "b" * 64 + ".osp"
+        item_wave = "Items/org.oscairn.sample-types.waveform/" + "c" * 64 + ".owf"
+        managed_doc = "Items/org.oscairn.organ.voicing/B3.ovoicing/voicing.json"
+        with zipfile.ZipFile(held_items, "w") as z:
+            z.writestr("library.json", "{}")
+            z.writestr("Types/org.oscairn.sample-types/sample.json",
+                       json.dumps({"id": "org.oscairn.sample-types.sample", "folder": "Items/org.oscairn.sample-types.sample", "handler": "sample"}))
+            z.writestr("Types/org.oscairn.sample-types/waveform.json",
+                       json.dumps({"id": "org.oscairn.sample-types.waveform", "folder": "Items/org.oscairn.sample-types.waveform", "handler": "waveform"}))
+            z.writestr(item_sample, b"x" * 4096)
+            z.writestr(item_wave, b"w" * 512)
+            z.writestr(managed_doc, b"{}")
+            z.writestr(small, b"y")
+        (temp / "cache-held-items").mkdir()
+        listed_items = {
+            p["path"]: p["type"]
+            for p in builder.pieces(
+                held_items,
+                {"plugins": [], "items": [{"path": "Items/org.oscairn.organ.voicing/B3.ovoicing"}]},
+                temp / "cache-held-items",
+            )
+        }
+        check(listed_items.get(item_sample) == "file" and listed_items.get(item_wave) == "file"
+              and listed_items.get("Items/org.oscairn.organ.voicing/B3.ovoicing") == "zip"
+              and listed_items.get("Assets") == "zip" and small not in listed_items,
+              "multi-segment Items/<type-id> handler files are individual pieces and managed items zip by item path: " + str(listed_items))
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     return 1 if failures else 0
