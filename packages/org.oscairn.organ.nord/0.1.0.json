@@ -1,0 +1,27 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.organ.nord",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Nord C2D tonewheel voicing model for Oscairn Organ.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "organ",
+    "voicing",
+    "tonewheel",
+    "Nord"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/organ",
+    "revision": "910351da496ec93d3c6f2840fc06a75f699d6f50"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "a155446a5961e6a1719398060e3955f957d6355cf76f2c1680ff67c23aa60b06",
+    "size": 59585
+  },
+  "yanked": null
+}
