@@ -289,6 +289,67 @@ class Format4ImportTests(unittest.TestCase):
             self.assertEqual(len(unknown), 1)
             self.assertIn("Items/org.oscairn.organ.voicing/B3.ovoicing is not an item of a type", unknown[0])
 
+    SAMPLE = {"format": "oscairn.type", "version": 1, "id": "org.oscairn.sample-types.sample", "name": "Sample", "plural": "Samples",
+              "recognize": {"extensions": [".osp"]}, "storage": "content", "folder": "Items/org.oscairn.sample-types.sample",
+              "identity": "content", "handler": "sample", "fields": []}
+    WAVEFORM = {**SAMPLE, "id": "org.oscairn.sample-types.waveform", "name": "Waveform", "plural": "Waveforms",
+                "recognize": {"extensions": [".owf"]}, "folder": "Items/org.oscairn.sample-types.waveform", "handler": "waveform"}
+
+    def test_kept_type_reads_only_oscairns_sample_types(self):
+        kept = lambda body, owner="org.oscairn.sample-types": self.imp.kept_type(json.dumps(body).encode(), owner)
+        self.assertEqual(kept(self.SAMPLE), {"id": "org.oscairn.sample-types.sample", "folder": "Items/org.oscairn.sample-types.sample", "extension": ".osp"})
+        self.assertEqual(kept(self.WAVEFORM), {"id": "org.oscairn.sample-types.waveform", "folder": "Items/org.oscairn.sample-types.waveform", "extension": ".owf"})
+        for case, body, owner in (
+            ("another package's declaration", self.SAMPLE, "org.oscairn.organ"),
+            ("another id", {**self.SAMPLE, "id": "org.oscairn.sample-types.midi"}, "org.oscairn.sample-types"),
+            ("the other handler", {**self.SAMPLE, "handler": "waveform"}, "org.oscairn.sample-types"),
+            ("another extension", {**self.SAMPLE, "recognize": {"extensions": [".wav"]}}, "org.oscairn.sample-types"),
+            ("another folder", {**self.SAMPLE, "folder": "Samples"}, "org.oscairn.sample-types"),
+            ("managed storage", {**self.SAMPLE, "storage": "managed"}, "org.oscairn.sample-types"),
+            ("an array", [], "org.oscairn.sample-types"),
+        ):
+            self.assertIsNone(kept(body, owner), case)
+        self.assertIsNone(self.imp.kept_type(b"{not json", "org.oscairn.sample-types"))
+
+    def test_model_items_carry_samples_and_waveforms(self):
+        voicing = self.imp.managed_type(json.dumps(self.VOICING).encode(), "org.oscairn.organ")
+        types = {voicing["id"]: ("org.oscairn.organ", "0.5.0", voicing)}
+        for t in (self.SAMPLE, self.WAVEFORM):
+            types[t["id"]] = ("org.oscairn.sample-types", "1.0.2", self.imp.kept_type(json.dumps(t).encode(), "org.oscairn.sample-types"))
+        samples, waveforms = self.SAMPLE["folder"], self.WAVEFORM["folder"]
+        item = {"Voicings/B3.ovoicing/voicing.json": json.dumps({"format": "org.oscairn.organ.voicing", "version": 1, "info": {"id": "b3", "name": "B3"}})}
+
+        def problems(files, known=types):
+            with tempfile.TemporaryDirectory() as td:
+                for name, text in files.items():
+                    (Path(td) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(td) / name).write_text(text)
+                return self.imp.model_item_problems(Path(td), known)
+
+        good = {f"{samples}/{'a1' * 32}.osp": "s", f"{waveforms}/{'0f' * 32}.owf": "w"}
+        self.assertEqual(problems({**item, **good}), [])
+        self.assertEqual(problems(good), ["holds no items"])  # samples ship with the models that play them
+        for case, name in (
+            ("63 digits", f"{samples}/{'a' * 63}.osp"),
+            ("65 digits", f"{samples}/{'a' * 65}.osp"),
+            ("capitals", f"{samples}/{'A' * 64}.osp"),
+            ("not hex", f"{samples}/{'g' * 64}.osp"),
+            ("a plain name", f"{samples}/piano.osp"),
+            ("no extension", f"{samples}/{'a' * 64}"),
+            ("another extension", f"{samples}/{'a' * 64}.wav"),
+            ("a second extension", f"{samples}/{'a' * 64}.osp.json"),
+            ("a waveform among the samples", f"{samples}/{'a' * 64}.owf"),
+            ("a sample among the waveforms", f"{waveforms}/{'a' * 64}.osp"),
+            ("a line feed at the end", f"{samples}/{'a' * 64}.osp\n"),
+            ("a folder inside", f"{samples}/{'a' * 64}.osp/{'a' * 64}.osp"),
+        ):
+            found = problems({**item, name: "x"})
+            self.assertEqual(len(found), 1, case)
+            self.assertIn("is not named <64 lowercase hex digits>", found[0], case)
+        # A sample anywhere else, or with no package here declaring its type, is refused.
+        self.assertEqual(len(problems({**item, f"Samples/{'a' * 64}.osp": "x"})), 1)
+        self.assertEqual(len(problems({**item, **good}, {voicing["id"]: types[voicing["id"]]})), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

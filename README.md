@@ -321,12 +321,13 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    Libraries are read from the files here: a macOS build only `/usr/lib/` and `/System/` and no
    `LC_RPATH`; a Linux build only Oscairn's
    [Linux allowlist](https://github.com/oscairn/oscairn/blob/main/docs/plugin-porting.md#the-linux-allowlist),
-   no RPATH or RUNPATH, and no newer glibc or libstdc++ symbol version than the image's.
+   no RPATH or RUNPATH, and no newer glibc or libstdc++ symbol version than the image's. A Windows
+   build must be a 64-bit x86-64 DLL; which libraries it imports is not checked.
 2. **plugin-check** plays each plugin with `oscairn-plugin-check`, built at `OSCAIRN_COMMIT`, on
    its platform's runner: `macos-15` for `macos-arm64`, `ubuntu-24.04-arm` for `linux-arm64`,
-   `ubuntu-24.04` for `linux-x86_64`.
+   `ubuntu-24.04` for `linux-x86_64`, `windows-2025` for `windows-x86_64`.
    Another platform is another row in `PLATFORMS` in the script. A release's build for a platform
-   with no row (`windows-x86_64` today: Oscairn has no Windows host to load it in) is left out:
+   with no row (`macos-x86_64` today) is left out:
    it is not fetched, not in the archive and not in the record's `platforms`, and the run's
    summary, the candidate's `notice.txt` and the pull request say "<platform> build not imported:
    no Oscairn host for that platform yet". A release with no build left to import is refused.
@@ -343,7 +344,8 @@ address or its fork and tag, imports one through `scripts/import-release.py`:
    holds several plugins, `tests/states/<plugin id>/<version>/*.state`). A version with no saved states,
    or a state that does not open, refuses the import before signing. `record` writes what was checked and
    the host commit into the record as `stateChecked` (the versions checked, those skipped with the reason,
-   or "nothing to check"). `record` recomputes from `packages/` which published versions fall in the claim's range
+   or "nothing to check"). On a platform no release of the package here has a build for, every older version is
+   skipped and that is accepted, as long as another platform checked the range. `record` recomputes from `packages/` which published versions fall in the claim's range
    on each platform and refuses a claim unless each was checked with at least one state, with the pinned host
    commit. Each state-check artifact goes into a folder of its own and only its one validated result file is
    copied into the candidate; the **sign** job makes the candidate again from the release before signing and
@@ -427,11 +429,14 @@ checked against [`schemas/model-release.schema.json`](schemas/model-release.sche
   soft relation, not a dependency: there is no `dependencies`, and installing the models never fetches it.
 - `library` `{file, sha256, size}`: a zip of the one library part's tree, refused for any unsafe entry (as an
   `assets` part: no `..`, absolute path, backslash, hidden name, link, executable, duplicate or case clash).
-  It holds item folders only, `<type folder>/<name><suffix>/`, of a type that a package already here declares
+  It holds item folders, `<type folder>/<name><suffix>/`, of a type that a package already here declares
   (`Types/<that package's id>/` in its archive, managed, its ID under that package's): a type no package here
   declares is refused, as is a `Types/` of its own. Each item holds its type's document, a JSON object of the
   type's `format` with a whole-number `version` (the type's own, when it names one) and an `info` with an `id` and
-  a `name`.
+  a `name`. Beside its items it may hold the samples and waveforms they play, once `org.oscairn.sample-types` here
+  declares their types: `Items/org.oscairn.sample-types.sample/<id>.osp` and
+  `Items/org.oscairn.sample-types.waveform/<id>.owf`, the id 64 lowercase hex digits, and nothing else in those
+  folders. The id is of the audio inside, not the file's SHA-256, so the device checks it, as it installs.
 - `source.url` is one of Oscairn's plugin repositories, as for a plugin release.
 
 There is no build and no plugin-check. verify, sign and record go as for a library release, with

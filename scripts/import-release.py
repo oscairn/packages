@@ -11,7 +11,7 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         Fetches the manifest and its files into <candidate>, and checks: the manifest against the
         schema; every file's SHA-256 and size; the source is an allowed Oscairn plugin repository and the tag is
         source.revision there; each build's libraries (Mach-O and ELF read here, so on any
-        machine); the license and license files are the package's last release's. Writes
+        machine; of a Windows build only that it is an x86-64 DLL); the license and license files are the package's last release's. Writes
         plan.json, matrix.json (a runner for each platform) and sign.sh (the commands that sign
         it, for signing by hand). A build for a platform PLATFORMS has no row for (no Oscairn host
         to play it on) is left out of the candidate and said so, in the output, notice.txt and
@@ -32,7 +32,7 @@ licenses.tar.gz. Steps, each a command, as .github/workflows/import.yml runs the
         schemas/model-release.schema.json, oscairn RFC 0052) have no build and nothing to play. A model
         package's one library part is a zip of item folders, each refused unless a package here declares
         its type (Types/<that package's id>/ in its archive) and the item's document keeps that type's
-        rules; it names its plugin's package in modelsFor, a soft relation and not a dependency. Each
+        rules, and of the samples and waveforms they play (KEPT_TYPES), each file named by its id; it names its plugin's package in modelsFor, a soft relation and not a dependency. Each
         package of a source repository has its own tag prefix (<prefix>-vX.Y.Z) and one manifest per release.
     import-release.py plugin-check --candidate <candidate> --platform <p> --plugin-check <tool>
         Plays each plugin of that platform's build through oscairn-plugin-check, on that platform
@@ -89,11 +89,12 @@ FORKS = {f"https://github.com/oscairn/{name}" for name in ("dexed", "surge", "sf
 # First-party plugins, not forks.
 FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects")}
 # One row per platform: the runner plugin-check runs on, and the binary a build must be
-# (Mach-O CPU type or ELF machine). Another platform is another row.
+# (Mach-O CPU type, ELF machine or PE machine). Another platform is another row.
 PLATFORMS = {
     "macos-arm64": {"runner": "macos-15", "macho": 0x0100000C},
     "linux-arm64": {"runner": "ubuntu-24.04-arm", "elf": 183},
     "linux-x86_64": {"runner": "ubuntu-24.04", "elf": 62},
+    "windows-x86_64": {"runner": "windows-2025", "pe": 0x8664},
 }
 # Oscairn's Linux allowlist (oscairn docs/plugin-porting.md, "The Linux allowlist"): what every
 # image carries, and the newest glibc and libstdc++ symbol versions every image has.
@@ -321,11 +322,29 @@ def elf_problems(data, machine):
     return list(dict.fromkeys(problems))  # a version libc.so.6 and libm.so.6 both give is said once
 
 
+def pe_problems(data, machine):
+    """A Windows build must be a 64-bit DLL for `machine`. The libraries it imports are not checked: Oscairn has no allowlist for Windows."""
+    if data[:2] != b"MZ":
+        raise ValueError("not a PE file")
+    at, = struct.unpack_from("<I", data, 0x3C)
+    if data[at:at + 4] != b"PE\0\0":
+        raise ValueError("not a PE file")
+    file_machine, flags, magic = *struct.unpack_from("<H", data, at + 4), *struct.unpack_from("<HH", data, at + 22)
+    problems = [] if file_machine == machine else [f"is PE machine {file_machine:#x}, not {machine:#x}"]
+    if magic != 0x20B:
+        problems.append("is not a 64-bit (PE32+) image")
+    if not flags & 0x2000:
+        problems.append("is not a DLL")
+    return problems
+
+
 def library_problems(path, platform):
     row = PLATFORMS[platform]
     data = path.read_bytes()  # shortcut: whole build in memory, fine below MAX_FILE on a runner; stream it if builds grow
     try:
-        return macho_problems(data, row["macho"]) if "macho" in row else elf_problems(data, row["elf"])
+        if "macho" in row:
+            return macho_problems(data, row["macho"])
+        return pe_problems(data, row["pe"]) if "pe" in row else elf_problems(data, row["elf"])
     except (ValueError, struct.error) as e:
         return [f"cannot be read: {e}"]
 
@@ -947,6 +966,25 @@ def valid_type_folder(folder):
     return False
 
 
+# The types a handler of Oscairn's keeps, whose files a model package may carry beside its items: {type ID: (handler, extension)}.
+KEPT_TYPES = {"org.oscairn.sample-types.sample": ("sample", ".osp"), "org.oscairn.sample-types.waveform": ("waveform", ".owf")}
+
+
+def kept_type(body, owner):
+    """A type manifest's rules when it is `owner`'s and one of KEPT_TYPES, declared as oscairn declares it; None for anything else."""
+    try:
+        t = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(t, dict) or not isinstance(t.get("id"), str) or t["id"] not in KEPT_TYPES or not t["id"].startswith(owner + "."):
+        return None
+    handler, extension = KEPT_TYPES[t["id"]]
+    if (t.get("format"), t.get("version"), t.get("storage"), t.get("identity"), t.get("handler"), t.get("folder"), t.get("recognize")) \
+            != ("oscairn.type", 1, "content", "content", handler, "Items/" + t["id"], {"extensions": [extension]}):
+        return None
+    return {"id": t["id"], "folder": t["folder"], "extension": extension}
+
+
 def managed_type(body, owner):
     """A type manifest's rules for a managed item, as oscairn's read_item_type checks them, when it is one
     of `owner`'s (its ID under the package's); None for anything else, which holds no model items."""
@@ -969,7 +1007,7 @@ def managed_type(body, owner):
 
 
 def indexed_types(packages, temp):
-    """Each managed item type a package here declares (Types/<package id>/<name>.json in a library part of its
+    """Each managed item type, and each of KEPT_TYPES, a package here declares (Types/<package id>/<name>.json in a library part of its
     format 4 archive), from the newest release that declares it: {type ID: (package ID, release, rules)}."""
     found = {}
     for path in sorted((packages / "packages").glob("*/*.json"), key=lambda p: (p.parent.name, version_key(p.stem))):
@@ -998,7 +1036,7 @@ def indexed_types(packages, temp):
                                 body = pz.read(name)
                         else:
                             body = z.read(f"blobs/{f['sha256'][:2]}/{f['sha256']}")
-                        t = managed_type(body, owner) if hashlib.sha256(body).hexdigest() == f["sha256"] else None
+                        t = (managed_type(body, owner) or kept_type(body, owner)) if hashlib.sha256(body).hexdigest() == f["sha256"] else None
                         if t:
                             found[t["id"]] = (owner, path.stem, t)  # sorted by version, so the newest declaration wins
         except (Refused, OSError, zipfile.BadZipFile, KeyError, ValueError, TypeError, IndexError, AttributeError, EOFError, NotImplementedError, RuntimeError):
@@ -1009,12 +1047,20 @@ def indexed_types(packages, temp):
 def model_item_problems(tree, types):
     """What is refused in a model package's library tree: anything but item folders <type folder>/<name><suffix>/
     of a type a package here declares, each holding that type's document (a JSON object of the type's format,
-    an integer version, at that version when the type names one, and an info block with an id and a name)."""
+    an integer version, at that version when the type names one, and an info block with an id and a name), and
+    beside them the files of KEPT_TYPES, <type folder>/<64 hex digits><extension>. That name is the id of the
+    audio inside, not the file's SHA-256, so only its form is checked here; the device checks the id as it installs."""
     problems, items = [], {}
-    type_rules = [(t["folder"].split("/"), t) for _, _, t in types.values()]
+    type_rules = [(t["folder"].split("/"), t) for _, _, t in types.values() if "extension" not in t]
+    kept = [t for _, _, t in types.values() if "extension" in t]
     for path in sorted(p for p in tree.rglob("*") if p.is_file()):
         rel = path.relative_to(tree).as_posix()
         parts = rel.split("/")
+        keeper = next((t for t in kept if rel.startswith(t["folder"] + "/")), None)
+        if keeper:
+            if not re.fullmatch("[0-9a-f]{64}" + re.escape(keeper["extension"]), rel[len(keeper["folder"]) + 1:]):
+                problems.append(f"{rel} is not named <64 lowercase hex digits>{keeper['extension']}: {keeper['folder']}/ holds only such files")
+            continue
         if len(parts) < 3:
             problems.append(f"{rel} is not in an item folder (<type folder>/<name><suffix>/): a model package holds items and nothing else")
             continue
@@ -1064,7 +1110,7 @@ def verify_library(args, base, fork, out, manifest):
     """verify for a library-only release (manifest kind "library", schemas/library-release.schema.json):
     a tree of type manifests, no builds and no plugin, so nothing to play: matrix.json is empty. A model
     package (kind "models", schemas/model-release.schema.json) goes the same way: its one library part, a
-    zip of item folders of types packages here declare, and a soft modelsFor in place of dependencies."""
+    zip of item folders of types packages here declare (and their samples and waveforms), and a soft modelsFor in place of dependencies."""
     models = manifest.get("kind") == "models"
     problems = validate(manifest, json.loads((MODEL_SCHEMA if models else LIBRARY_SCHEMA).read_bytes()))
     if problems:
@@ -1745,6 +1791,11 @@ def old_init_library(packages, package_id, version, olib=None, dest=None):
     return (upgrade_init_sound_v8(olib, dest) if dest is not None else olib), items[0]["id"]
 
 
+def new_platform(packages, package_id, platform):
+    """No release of the package here has a build for the platform, so no older version can be checked on it."""
+    return not any(platform in json.loads(path.read_bytes()).get("platforms", []) for path in (packages / "packages" / package_id).glob("*.json"))
+
+
 def state_check(args):
     candidate, source, packages = Path(args.candidate).resolve(), Path(args.source), Path(args.packages)
     plan = json.loads((candidate / "plan.json").read_bytes())
@@ -1762,7 +1813,7 @@ def state_check(args):
             found, skipped = claim_range(packages, plan, p, args.platform, temp)
             for s in skipped:
                 print(f"{p['id']} {s['version']}: not checked here ({s['reason']})")
-            if skipped and not found:
+            if skipped and not found and not new_platform(packages, plan["id"], args.platform):
                 problems.append(f"{p['id']} on {args.platform}: every version in the claim's range was skipped, so nothing was checked")
             checked = []
             for version, (package_version, olib, inside) in sorted(found.items(), key=lambda x: dotted_key(x[0])):
@@ -1852,7 +1903,7 @@ def state_checks(candidate, plan, packages, host_commit):
                     problems.append(f"{name} does not check {pid} {p['version']} from {p['opensStateFrom']}")
                     continue
                 found, skipped = claim_range(packages, plan, p, b["platform"], Path(temp))
-                if skipped and not found:
+                if skipped and not found and not new_platform(packages, plan["id"], b["platform"]):
                     problems.append(f"{pid} on {b['platform']}: every version in the claim's range was skipped ({', '.join(s['version'] + ': ' + s['reason'] for s in skipped)}), so nothing was checked")
                 got = {c.get("version"): c for c in r["checked"] if isinstance(c, dict)}
                 if set(got) != set(found):
@@ -1865,6 +1916,9 @@ def state_checks(candidate, plan, packages, host_commit):
                 entry["versions"].update(found)
                 for s in skipped:
                     entry["skipped"].setdefault((s["version"], s["reason"]), None)
+    for pid, v in kept.items():  # a new platform has nothing older to check, but some platform must have
+        if v["skipped"] and not v["versions"]:
+            problems.append(f"{pid}: every version in the claim's range was skipped on every platform ({', '.join(f'{a}: {r}' for a, r in v['skipped'])}), so nothing was checked")
     if problems:
         raise Refused("\n".join(problems))
     plugins = {}
