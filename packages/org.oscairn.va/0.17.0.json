@@ -1,0 +1,48 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.va",
+  "release": "0.17.0",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's virtual analog instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/va",
+    "revision": "b50b7477f91ac15bb79ea9de332ddee516cb7ce6"
+  },
+  "archive": {
+    "path": "0.17.0.olib",
+    "sha256": "42ea47de69d3457ffcdbcb4b63db15320e3114e9c378b61176cd6bd51e81c183",
+    "size": 4019170
+  },
+  "stateChecked": {
+    "hostCommit": "c818b65c58336d21dc31cea677c5f9a09fd81094",
+    "plugins": {
+      "org.oscairn.va": {
+        "opensStateFrom": "0.11.5",
+        "versions": [
+          "0.14.1",
+          "0.14.2",
+          "0.15.1",
+          "0.15.2",
+          "0.16.0",
+          "0.16.1"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
