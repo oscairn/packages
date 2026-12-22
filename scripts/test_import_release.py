@@ -1280,6 +1280,95 @@ def main(tool, plugin_check=None):
             check(v9_again == upgraded_olib and v9_again.read_bytes() == v9_before,
                   "a v9 init library is left untouched and byte-identical")
 
+            # Legacy init libraries with non-built-in item types using legacy top-level folders
+            # (e.g. "Voicings", "Samples") are rewritten in a temp copy to "Items/<type-id>".
+            voicing_type_path = "Types/org.oscairn.organ/voicing.json"
+            sample_type_path = "Types/org.oscairn.sample-types/sample.json"
+            builtin_type_path = "Types/org.oscairn/sound.json"
+            voicing_type_bytes = (json.dumps({
+                "format": "oscairn.type", "version": 1, "id": "org.oscairn.organ.voicing",
+                "name": "Voicing", "plural": "Voicings", "storage": "managed", "folder": "Voicings",
+                "identity": "id", "fields": [],
+            }, separators=(",", ":")) + "\n").encode()
+            sample_type_bytes = (json.dumps({
+                "format": "oscairn.type", "version": 1, "id": "org.oscairn.sample-types.sample",
+                "name": "Sample", "plural": "Samples", "storage": "content", "folder": "Samples",
+                "identity": "content", "handler": "sample", "fields": [],
+            }, separators=(",", ":")) + "\n").encode()
+            builtin_type_bytes = (json.dumps({
+                "format": "oscairn.type", "version": 1, "id": "oscairn.sound",
+                "name": "Sound", "plural": "Sounds", "storage": "managed", "folder": "Sounds",
+                "identity": "id", "fields": [],
+            }, separators=(",", ":")) + "\n").encode()
+            sample_hash = "2a" * 32
+            old_sample_path = f"Samples/{sample_hash}.osp"
+            new_sample_path = f"Items/org.oscairn.sample-types.sample/{sample_hash}.osp"
+            sample_bytes = b"fake-osp-sample-data"
+            old_voicing_path = "Voicings/B3.ovoicing/voicing.json"
+            new_voicing_path = "Items/org.oscairn.organ.voicing/B3.ovoicing/voicing.json"
+            voicing_bytes = b'{"format":"org.oscairn.organ.voicing"}\n'
+            legacy_manifest = {
+                "format": "oscairn.library", "version": 3, "id": "org.oscairn.organ.init", "name": "Init",
+                "kind": "library", "license": "MIT", "source": {}, "plugins": [],
+                "items": [
+                    {"kind": "sound", "id": "91e9472ca6d0e6ac", "name": "Init", "path": sound_folder},
+                    {"kind": "org.oscairn.organ.voicing", "id": "v1", "name": "B3", "path": "Voicings/B3.ovoicing"},
+                ],
+                "files": {
+                    voicing_type_path: hashlib.sha256(voicing_type_bytes).hexdigest(),
+                    sample_type_path: hashlib.sha256(sample_type_bytes).hexdigest(),
+                    builtin_type_path: hashlib.sha256(builtin_type_bytes).hexdigest(),
+                    old_sample_path: hashlib.sha256(sample_bytes).hexdigest(),
+                    old_voicing_path: hashlib.sha256(voicing_bytes).hexdigest(),
+                },
+            }
+            legacy_olib = scratch_path / "init-legacy-types.olib"
+            with zipfile.ZipFile(legacy_olib, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("library.json", json.dumps(legacy_manifest, separators=(",", ":")) + "\n")
+                z.writestr("library.sig", b"old-signature")
+                z.writestr(voicing_type_path, voicing_type_bytes)
+                z.writestr(sample_type_path, sample_type_bytes)
+                z.writestr(builtin_type_path, builtin_type_bytes)
+                z.writestr(old_sample_path, sample_bytes)
+                z.writestr(old_voicing_path, voicing_bytes)
+            legacy_before = legacy_olib.read_bytes()
+            upgraded_types_olib = module.upgrade_init_sound_v8(legacy_olib, scratch_path / "out-types")
+            check(upgraded_types_olib != legacy_olib and legacy_olib.read_bytes() == legacy_before,
+                  "legacy type folder upgrade writes a temp copy and never touches the original")
+            with zipfile.ZipFile(upgraded_types_olib) as z:
+                names = set(z.namelist())
+                up_m = json.loads(z.read("library.json"))
+                up_voicing_type_bytes = z.read(voicing_type_path)
+                up_sample_type_bytes = z.read(sample_type_path)
+                up_builtin_type_bytes = z.read(builtin_type_path)
+                up_sample_bytes = z.read(new_sample_path)
+                up_voicing_bytes = z.read(new_voicing_path)
+            check(
+                "library.sig" not in names
+                and old_sample_path not in names
+                and old_voicing_path not in names
+                and new_sample_path in names
+                and new_voicing_path in names
+                and up_sample_bytes == sample_bytes
+                and up_voicing_bytes == voicing_bytes
+                and json.loads(up_voicing_type_bytes)["folder"] == "Items/org.oscairn.organ.voicing"
+                and json.loads(up_sample_type_bytes)["folder"] == "Items/org.oscairn.sample-types.sample"
+                and json.loads(up_builtin_type_bytes)["folder"] == "Sounds"
+                and old_sample_path not in up_m["files"]
+                and old_voicing_path not in up_m["files"]
+                and up_m["files"][new_sample_path] == hashlib.sha256(sample_bytes).hexdigest()
+                and up_m["files"][new_voicing_path] == hashlib.sha256(voicing_bytes).hexdigest()
+                and up_m["files"][voicing_type_path] == hashlib.sha256(up_voicing_type_bytes).hexdigest()
+                and up_m["files"][sample_type_path] == hashlib.sha256(up_sample_type_bytes).hexdigest()
+                and up_m["files"][builtin_type_path] == hashlib.sha256(builtin_type_bytes).hexdigest()
+                and up_m["items"][0]["path"] == sound_folder
+                and up_m["items"][1]["path"] == "Items/org.oscairn.organ.voicing/B3.ovoicing",
+                "legacy type folders are upgraded to Items/<type-id> with matching paths and SHA-256 digests",
+            )
+            types_again = module.upgrade_init_sound_v8(upgraded_types_olib, scratch_path / "out-types-2")
+            check(types_again == upgraded_types_olib,
+                  "an already-upgraded Items/<type-id> init library is left untouched")
+
         # Malformed claims are refused by verify, which writes no plan and no sign.sh: nothing is signed.
         for case, change, wanted in (
                 ("an opensStateFrom that is not a dotted number", claiming(opens="0.1.x"), "opensStateFrom does not match"),
