@@ -1,0 +1,49 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.sampler",
+  "release": "0.13.0",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's sample-playback instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/sampler",
+    "revision": "548cc41d525bbe0143b8d63dc7aa4f93712b9f11"
+  },
+  "archive": {
+    "path": "0.13.0.olib",
+    "sha256": "2d0a5943b09235b14b7246be5569ee3c3d338593d5e8ea8494e6592f24298fe2",
+    "size": 6332119
+  },
+  "stateChecked": {
+    "hostCommit": "c818b65c58336d21dc31cea677c5f9a09fd81094",
+    "plugins": {
+      "org.oscairn.sampler": {
+        "opensStateFrom": "0.9.5",
+        "versions": [
+          "0.10.3",
+          "0.10.4",
+          "0.11.0",
+          "0.11.2",
+          "0.11.3",
+          "0.12.0",
+          "0.12.1"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
