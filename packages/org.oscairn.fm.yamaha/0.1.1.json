@@ -1,0 +1,26 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.fm.yamaha",
+  "release": "0.1.1",
+  "publisher": "org.oscairn",
+  "summary": "Yamaha FM-X instrument model for Oscairn FM.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "fm",
+    "synth",
+    "yamaha"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/fm",
+    "revision": "b82726e225d6447e344e7f95bc1ee7991b7c643b"
+  },
+  "archive": {
+    "path": "0.1.1.olib",
+    "sha256": "56040232bb7e3c4ee9258db361e275ca6cc02fdb8b412ebe79f6c86cd9ed1d73",
+    "size": 39096
+  },
+  "yanked": null
+}
