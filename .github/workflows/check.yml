@@ -10,7 +10,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "486239da8457a7fea2d005a41cdbe2a6eb77672d" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050; --models-for, RFC 0052)
+  OSCAIRN_COMMIT: "f965ab38e775c9d86283393a9792c9e43ba16539" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050; --models-for, RFC 0052)
 
 jobs:
   check:
