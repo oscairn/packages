@@ -1,0 +1,33 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.effects.yamaha",
+  "release": "0.3.0",
+  "publisher": "org.oscairn",
+  "summary": "Yamaha effect models for Oscairn Effects.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "effects",
+    "rotary",
+    "reverb",
+    "delay",
+    "eq",
+    "dynamics",
+    "chorus",
+    "tremolo",
+    "amp",
+    "yamaha"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/effects",
+    "revision": "db32c5c2d2b3041fa1742b0405720286302b5b60"
+  },
+  "archive": {
+    "path": "0.3.0.olib",
+    "sha256": "57386f5907fb8860eb71ddc39c6bb22de9904e71fc5ce943b19f9bae2ada9c57",
+    "size": 139481
+  },
+  "yanked": null
+}
