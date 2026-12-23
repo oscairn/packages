@@ -4,7 +4,7 @@
   "title": "oscairn-release.json, the manifest of a library-only release (kind library) on one of Oscairn's repositories",
   "description": "scripts/import-release.py checks a release whose manifest has kind library against this: a package of item types with no plugin and no builds. It knows only the keywords used here, and refuses a schema using any other, so keep to them. Every pattern is anchored.",
   "type": "object",
-  "required": ["format", "version", "kind", "package", "tags", "files", "source", "license", "licenseFiles"],
+  "required": ["format", "version", "kind", "package", "tags", "source", "license", "licenseFiles"],
   "additionalProperties": false,
   "properties": {
     "format": { "const": "oscairn.library-release" },
@@ -41,6 +41,17 @@
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "size": { "type": "integer", "minimum": 1, "maximum": 65536 }
         }
+      }
+    },
+    "library": {
+      "description": "The library part's tree as a zip release file (Sounds, Performances, Setlists, Items, Phrases, no Plugins/): used instead of `files` when the package holds content rather than only type manifests",
+      "type": "object",
+      "required": ["file", "sha256", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 1, "maximum": 1992294400 }
       }
     },
     "source": {
