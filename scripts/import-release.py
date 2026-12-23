@@ -761,7 +761,8 @@ def part_zip_problems(path, kind, dest=None):
             if name.endswith("/"):
                 continue
             if kind in ("examples", "library") and name.split("/")[0] == "Plugins":
-                problems.append(f"entry {name} is under Plugins/: no plugin builds go in a {kind} library")
+                what = "an example library" if kind == "examples" else "a library"
+                problems.append(f"entry {name} is under Plugins/: no plugin builds go in {what}")
                 continue
             total += info.file_size
             files.append(info)

@@ -865,7 +865,7 @@ def main(tool, plugin_check=None):
             return buf.getvalue()
 
         # A content library release (kind library with `library` zip instead of `files`), e.g. oscairn/factory-library.
-        factory_repo = temp / "git" / "factory-library"
+        factory_repo = temp / "git" / "oscairn" / "factory-library"
         factory_repo.mkdir(parents=True)
         assert run("git", "init", "-q", factory_repo).returncode == 0
         (factory_repo / "README.md").write_text("factory\n")
