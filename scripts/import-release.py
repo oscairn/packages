@@ -87,7 +87,7 @@ MANIFEST = "oscairn-release.json"
 LICENSES = "licenses.tar.gz"
 FORKS = {f"https://github.com/oscairn/{name}" for name in ("dexed", "surge", "sfizz", "sst-effects", "setBfree", "arpeggiator")}
 # First-party plugins, not forks.
-FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects", "piano", "ep", "classical-organ")}
+FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects", "piano", "ep", "classical-organ", "factory-library")}
 # One row per platform: the runner plugin-check runs on, and the binary a build must be
 # (Mach-O CPU type, ELF machine or PE machine). Another platform is another row.
 PLATFORMS = {
@@ -760,8 +760,9 @@ def part_zip_problems(path, kind, dest=None):
                 continue
             if name.endswith("/"):
                 continue
-            if kind == "examples" and name.split("/")[0] == "Plugins":
-                problems.append(f"entry {name} is under Plugins/: no plugin builds go in an example library")
+            if kind in ("examples", "library") and name.split("/")[0] == "Plugins":
+                what = "an example library" if kind == "examples" else "a library"
+                problems.append(f"entry {name} is under Plugins/: no plugin builds go in {what}")
                 continue
             total += info.file_size
             files.append(info)
@@ -1116,6 +1117,9 @@ def verify_library(args, base, fork, out, manifest):
     if problems:
         raise Refused("the manifest is not valid:\n  " + "\n  ".join(problems))
     package, source, files = manifest["package"], manifest["source"], manifest.get("files", [])
+    has_files, has_library = "files" in manifest, "library" in manifest
+    if not models and has_files == has_library:
+        problems.append("a library release must have either `files` or `library`, not both and not neither")
     for field, values in (("files' paths", [f["path"] for f in files]), ("files' names", [f["file"] for f in files]),
                           ("license files' names", [f["file"] for f in manifest["licenseFiles"]])):
         if len(set(values)) != len(values):
@@ -1125,7 +1129,7 @@ def verify_library(args, base, fork, out, manifest):
             problems.append(f"{f['path']} is not under Types/{package['id']}/: a library release holds the item types its package declares and nothing else")
     if models and manifest["modelsFor"]["id"] == package["id"]:
         problems.append(f"modelsFor names {package['id']} itself: it names the plugin's package these are models for")
-    if models and manifest["library"]["file"] in (MANIFEST, LICENSES):
+    if has_library and manifest["library"]["file"] in (MANIFEST, LICENSES):
         problems.append(f"library.file {manifest['library']['file']} is also another file of the release")
     if models and source["url"] not in FORKS | FIRST_PARTY:  # a model package comes from its plugin's repository, beside it
         problems.append(f"source.url {source['url']} is not one of Oscairn's plugin repositories: {sorted(FORKS | FIRST_PARTY)}")
@@ -1167,7 +1171,7 @@ def verify_library(args, base, fork, out, manifest):
             item = None
         if not isinstance(item, dict) or item.get("format") != "oscairn.type":
             problems.append(f"{f['file']} is not an item type manifest (a JSON object of at most {MAX_TYPE_FILE} bytes whose format is oscairn.type)")
-    if models:
+    if has_library:
         library = manifest["library"]
         with tempfile.TemporaryDirectory() as ztemp:
             zip_path = Path(ztemp) / library["file"]
@@ -1176,7 +1180,7 @@ def verify_library(args, base, fork, out, manifest):
                 problems.append(f"{library['file']} (the library part) is not the size and SHA-256 the manifest gives")
             else:
                 found = part_zip_problems(zip_path, "library", dest=out / "tree")
-                if not found:
+                if not found and models:
                     found = model_item_problems(out / "tree", indexed_types(packages, Path(ztemp)))
                 problems += [f"{library['file']} (the library part) {p}" for p in found]
         if problems:

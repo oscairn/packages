@@ -864,6 +864,58 @@ def main(tool, plugin_check=None):
                     z.writestr(info, data)
             return buf.getvalue()
 
+        # A content library release (kind library with `library` zip instead of `files`), e.g. oscairn/factory-library.
+        factory_repo = temp / "git" / "oscairn" / "factory-library"
+        factory_repo.mkdir(parents=True)
+        assert run("git", "init", "-q", factory_repo).returncode == 0
+        (factory_repo / "README.md").write_text("factory\n")
+        assert run("git", "-C", factory_repo, "add", "README.md").returncode == 0
+        assert run("git", "-C", factory_repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init").returncode == 0
+        factory_rev = run("git", "-C", factory_repo, "rev-parse", "HEAD").stdout.strip()
+        assert run("git", "-C", factory_repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "-m", "v0.1.0", "v0.1.0").returncode == 0
+        factory_entries = {"Sounds/Lead.osound/sound.json": json.dumps({"format": "oscairn.sound", "version": 1, "info": {"id": "s1", "name": "Lead", "tags": []}}).encode()}
+
+        def content_lib_release(entries=factory_entries, change=lambda m: None):
+            for f in served.iterdir():
+                f.unlink()
+            data = zip_of(entries)
+            (served / "factory.zip").write_bytes(data)
+            with tarfile.open(served / "licenses.tar.gz", "w:gz") as tar:
+                info = tarfile.TarInfo("licenses/LICENSE")
+                info.size = len(licenses["oscairn-arpeggiator-LICENSE"])
+                tar.addfile(info, io.BytesIO(licenses["oscairn-arpeggiator-LICENSE"]))
+            m = {"format": "oscairn.library-release", "version": 1, "kind": "library",
+                 "package": {"id": "org.oscairn.factory-library", "version": "0.1.0", "name": "Oscairn Factory Library", "summary": "Starter Sounds."},
+                 "tags": ["library"], "library": {"file": "factory.zip", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)},
+                 "source": {"url": "https://github.com/oscairn/factory-library", "revision": factory_rev, "tag": "v0.1.0"},
+                 "license": "MIT", "licenseFiles": [{"file": "licenses/LICENSE", "sha256": hashlib.sha256(licenses["oscairn-arpeggiator-LICENSE"]).hexdigest()}]}
+            change(m)
+            (served / "oscairn-release.json").write_text(json.dumps(m))
+
+        content_lib_release()
+        candidate, result = library_verify("--first-release")
+        check(result.returncode == 0 and json.loads((candidate / "plan.json").read_bytes()).get("files") == ["Sounds/Lead.osound/sound.json"],
+              "a content library release (kind library with library zip) from oscairn/factory-library verifies: " + result.stdout + result.stderr)
+        result = run(sys.executable, "-I", SCRIPT, "sign", "--candidate", candidate, "--key", temp / "keys" / "test.key", "--oscairn-sign", tool)
+        check(result.returncode == 0, "content library signs: " + result.stdout + result.stderr)
+        content_pkgs = temp / "packages-content-lib"
+        shutil.copytree(packages, content_pkgs)
+        result = run(sys.executable, "-I", SCRIPT, "record", "--candidate", candidate, "--oscairn-sign", tool, "--packages", content_pkgs)
+        check(result.returncode == 0 and (content_pkgs / "packages" / "org.oscairn.factory-library" / "0.1.0.json").is_file(),
+              "content library records: " + result.stdout + result.stderr)
+        content_lib_release(change=lambda m: m.pop("library"))
+        _, result = library_verify("--first-release")
+        check(result.returncode == 1 and "must have either `files` or `library`" in result.stderr,
+              "library release with neither files nor library is refused: " + result.stderr.strip()[-200:])
+        content_lib_release(change=lambda m: m.update(files=[{"file": "a.json", "path": "Types/org.oscairn.factory-library/a.json", "sha256": "0" * 64, "size": 2}]))
+        _, result = library_verify("--first-release")
+        check(result.returncode == 1 and "must have either `files` or `library`" in result.stderr,
+              "library release with both files and library is refused: " + result.stderr.strip()[-200:])
+        content_lib_release(entries={**factory_entries, "Plugins/evil.clap": b"nope"})
+        _, result = library_verify("--first-release")
+        check(result.returncode == 1 and "under Plugins/" in result.stderr,
+              "content library zip with Plugins/ is refused: " + result.stderr.strip()[-200:])
+
         def model_release(version="1.0.0", entries=model_items, change=lambda m: None, **zip_options):
             for f in served.iterdir():
                 f.unlink()
