@@ -1,0 +1,80 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.va",
+  "release": "0.18.2",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's virtual analog instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/va",
+    "revision": "05055c07979bc9af56b6c8bdf92c7979079c4f2a"
+  },
+  "archive": {
+    "path": "0.18.2.olib",
+    "sha256": "08280f9a7e6e1d3eac325c5fcacc6e6d2835660f3830d4b1642956e742fdfb00",
+    "size": 5218702
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.va": {
+        "opensStateFrom": "0.11.5",
+        "versions": [
+          "0.14.1",
+          "0.14.2",
+          "0.15.1",
+          "0.15.2",
+          "0.16.0",
+          "0.16.1",
+          "0.17.0"
+        ],
+        "skipped": [
+          {
+            "version": "0.14.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.14.2",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.15.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.15.2",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.16.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.16.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.17.0",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
