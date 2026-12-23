@@ -1,0 +1,356 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.effects",
+  "release": "0.7.1",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's effects in Rust (Reverb, EQ, Delay, Dynamics, Tremolo & Rotary, Chorus, Amp Chain, Vocoder, Oscairn Delay, Oscairn Rotary).",
+  "license": "AGPL-3.0-or-later AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/effects",
+    "revision": "97724383ab5ea71871c48df7c5e4ccf7533ba0a2"
+  },
+  "archive": {
+    "path": "0.7.1.olib",
+    "sha256": "2202ab5f0624b14ef41f373c4390c6a8184f079cc7017206a7b8e64a336f7207",
+    "size": 14566508
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.effects.reverb": {
+        "opensStateFrom": "0.9.0",
+        "versions": [
+          "0.9.0",
+          "0.9.1",
+          "0.10.0",
+          "0.10.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.10.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.10.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.9.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.9.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.delay": {
+        "opensStateFrom": "0.4.0",
+        "versions": [
+          "0.4.0",
+          "0.4.1",
+          "0.5.0",
+          "0.5.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.eq": {
+        "opensStateFrom": "0.3.0",
+        "versions": [
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.4.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.3.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.dynamics": {
+        "opensStateFrom": "0.5.0",
+        "versions": [
+          "0.5.0",
+          "0.5.1",
+          "0.6.0",
+          "0.6.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.5.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.tremolo-rotary": {
+        "opensStateFrom": "0.4.0",
+        "versions": [
+          "0.4.0",
+          "0.4.1",
+          "0.5.0",
+          "0.5.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.chorus": {
+        "opensStateFrom": "0.4.0",
+        "versions": [
+          "0.4.0",
+          "0.4.1",
+          "0.5.0",
+          "0.5.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.amp-chain": {
+        "opensStateFrom": "0.4.0",
+        "versions": [
+          "0.4.0",
+          "0.4.1",
+          "0.5.0",
+          "0.5.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.5.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.effects.vocoder": {
+        "opensStateFrom": "0.1.1",
+        "versions": [],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ],
+        "note": "nothing to check"
+      },
+      "org.oscairn.delay": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.2.0",
+          "0.2.1",
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.4.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.2.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.2.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      },
+      "org.oscairn.rotary": {
+        "opensStateFrom": "0.2.1",
+        "versions": [
+          "0.2.1",
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.4.1"
+        ],
+        "skipped": [
+          {
+            "version": "0.2.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.4.1",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
