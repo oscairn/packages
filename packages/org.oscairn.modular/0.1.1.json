@@ -1,0 +1,27 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.modular",
+  "release": "0.1.1",
+  "publisher": "org.oscairn",
+  "summary": "chillbeast's patchable modular synth, with 22 factory patches and eight macros.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/chillbeast-modular",
+    "revision": "4e035efc3a9081fac63ac75a597a409339d456ad"
+  },
+  "archive": {
+    "path": "0.1.1.olib",
+    "sha256": "3ea5da10e1e12f8925b890a41c43d7f5bd25cc132a01168a202bf534413c29d6",
+    "size": 7444148
+  },
+  "yanked": null
+}
