@@ -1,0 +1,86 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.sampler",
+  "release": "0.13.4",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's sample-playback instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/sampler",
+    "revision": "15bb7b387454265c6cf3b9faf85909309eb73fe7"
+  },
+  "archive": {
+    "path": "0.13.4.olib",
+    "sha256": "2d339a8fa24d7eb977c20b8eab057d4fdf1094b3400977f6aef2949f971b80e8",
+    "size": 8305823
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.sampler": {
+        "opensStateFrom": "0.9.5",
+        "versions": [
+          "0.10.3",
+          "0.10.4",
+          "0.11.0",
+          "0.11.2",
+          "0.11.3",
+          "0.12.0",
+          "0.12.1",
+          "0.13.0",
+          "0.13.2"
+        ],
+        "skipped": [
+          {
+            "version": "0.10.3",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.10.4",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.11.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.11.2",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.11.3",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.12.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.12.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.13.0",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
