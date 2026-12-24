@@ -1,0 +1,46 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.ep",
+  "release": "0.3.0",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's physically modeled electric piano instrument (Tine, Reed, Clavinet).",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/ep",
+    "revision": "83352d0ba1c58d8fad95f9b35d9473b36a121bec"
+  },
+  "archive": {
+    "path": "0.3.0.olib",
+    "sha256": "a07b45bbd5142b6476012d7eeea48f2738b18b0f86d20126c90ae29a771bb73a",
+    "size": 3334682
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.ep": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.1.0",
+          "0.2.0"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
