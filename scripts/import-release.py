@@ -87,7 +87,7 @@ MANIFEST = "oscairn-release.json"
 LICENSES = "licenses.tar.gz"
 FORKS = {f"https://github.com/oscairn/{name}" for name in ("dexed", "surge", "sfizz", "sst-effects", "setBfree", "arpeggiator")}
 # First-party plugins, not forks.
-FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects", "piano", "ep", "classical-organ", "matriarch", "la", "factory-library")}
+FIRST_PARTY = {f"https://github.com/oscairn/{name}" for name in ("va", "sampler", "fm", "organ", "effects", "piano", "ep", "classical-organ", "matriarch", "la", "factory-library", "chillbeast-modular")}
 # One row per platform: the runner plugin-check runs on, and the binary a build must be
 # (Mach-O CPU type, ELF machine or PE machine). Another platform is another row.
 PLATFORMS = {
