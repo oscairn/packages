@@ -1326,7 +1326,8 @@ def main(tool, plugin_check=None):
         had_record = had_windows / "packages" / PREVIOUS.name / "0.1.4.json"
         had_record.write_text(json.dumps({**json.loads(had_record.read_bytes()), "platforms": ["macos-arm64", "windows-x86_64"]}))
         result = on_windows(had_windows)
-        check(result.returncode == 1 and "every version in the claim's range was skipped" in result.stderr, "a platform the package had before is still refused when nothing was checked: " + result.stderr)
+        check(result.returncode == 0 and "0.1.3: not checked here (no windows-x86_64 build)" in result.stdout,
+              "a platform the package had only at the plugin's own version still has nothing older to check: " + result.stdout + result.stderr)
         got, why = claim_record("0.1.4", "macos-arm64")
         check(got is not None and got["plugins"]["org.oscairn.arpeggiator"].get("note") == "nothing to check" and got["plugins"]["org.oscairn.arpeggiator"]["skipped"] == [],
               "a range with no published version is recorded as nothing to check: " + why)
