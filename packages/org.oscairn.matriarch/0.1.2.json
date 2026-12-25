@@ -1,0 +1,46 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.matriarch",
+  "release": "0.1.2",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's semi-modular 4-voice paraphonic analog synthesizer with dual ladder filters, patchbay, and stereo BBD delay.",
+  "license": "AGPL-3.0-or-later AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/matriarch",
+    "revision": "49e266645241224c55ce9c47b39473be3e560362"
+  },
+  "archive": {
+    "path": "0.1.2.olib",
+    "sha256": "a4653e14fbd13643bc0883eac91e3f7841a1b9d71c50ad2bcb32338213f48add",
+    "size": 2071768
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.matriarch": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.1.0",
+          "0.1.1"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
