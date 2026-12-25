@@ -1,0 +1,46 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.la",
+  "release": "0.1.3",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's Linear Arithmetic synthesizer: synth and PCM partials in seven structures, with ring modulation, chorus, reverb and chase.",
+  "license": "AGPL-3.0-or-later AND BSD-2-Clause AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/la",
+    "revision": "fb98cb3b0627aa1d7905459c61cf67b342ebbd3f"
+  },
+  "archive": {
+    "path": "0.1.3.olib",
+    "sha256": "08cf940a56f8518c01279be69c1faedc9bb71aa6a96570b481b1dcc65702e430",
+    "size": 3797337
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.la": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.1.0",
+          "0.1.2"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
