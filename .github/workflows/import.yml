@@ -34,7 +34,7 @@ concurrency:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "405141185850bcdd114c2ccb72a309a49f2f2d84" # one commit of it on its main for every job: Rust oscairn_package_sign (package format 4, RFC 0050; --models-for, RFC 0052), oscairn-plugin-check --state-from with --state, --asset, --library and --sound, Windows plugin-check fix, Xcode 15.2 fix
+  OSCAIRN_COMMIT: "31c4f84fad6ed69b76015e869ed516cb50c4ca80" # one commit of it on its main for every job: batch-1225c (patch-jack, dead, led, titleFromModule, hidden, widget fallback array)
 
 jobs:
   choose-macos-runner:
