@@ -1,0 +1,82 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.va",
+  "release": "0.18.4",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's virtual analog instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/va",
+    "revision": "b18cd28534fe636875ad33a5b31062e465c41c22"
+  },
+  "archive": {
+    "path": "0.18.4.olib",
+    "sha256": "66c9ccbb94587eb6049e38b9a8e90e2f28cf5b187e919b24b3255e23100af676",
+    "size": 4150976
+  },
+  "stateChecked": {
+    "hostCommit": "405141185850bcdd114c2ccb72a309a49f2f2d84",
+    "plugins": {
+      "org.oscairn.va": {
+        "opensStateFrom": "0.11.5",
+        "versions": [
+          "0.14.1",
+          "0.14.2",
+          "0.15.1",
+          "0.15.2",
+          "0.16.0",
+          "0.16.1",
+          "0.17.0",
+          "0.18.2",
+          "0.18.3"
+        ],
+        "skipped": [
+          {
+            "version": "0.14.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.14.2",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.15.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.15.2",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.16.0",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.16.1",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.17.0",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
