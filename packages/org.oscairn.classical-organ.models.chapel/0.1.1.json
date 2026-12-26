@@ -1,0 +1,30 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.classical-organ.models.chapel",
+  "release": "0.1.1",
+  "publisher": "org.oscairn",
+  "summary": "Seven modeled chapel organ stop lists (Rodgers, Allen and Johannus) for Oscairn Classical Organ.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "organ",
+    "classical",
+    "church",
+    "chapel",
+    "Rodgers",
+    "Allen",
+    "Johannus"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/classical-organ",
+    "revision": "b8a6177584d065377cc0b43ea40e8d237e423eda"
+  },
+  "archive": {
+    "path": "0.1.1.olib",
+    "sha256": "baff68e577a01d5426071fd5c8aa2eb9e3faf708648ff46a5ddbad3bdf8570db",
+    "size": 548772
+  },
+  "yanked": null
+}
