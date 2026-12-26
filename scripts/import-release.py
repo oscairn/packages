@@ -1421,8 +1421,8 @@ def plugin_check(args):
     layouts_dir = candidate / plan["layouts"] if plan.get("layouts") else None
     problems = []
     with tempfile.TemporaryDirectory() as stage_dir:
+        stage = Path(stage_dir)
         if layouts_dir is not None and layouts_dir.is_dir():
-            stage = Path(stage_dir)
             staged_build = stage / build_path.name
             if build_path.is_dir():
                 shutil.copytree(build_path, staged_build)
@@ -1430,11 +1430,12 @@ def plugin_check(args):
                 shutil.copy2(build_path, staged_build)
             shutil.copytree(layouts_dir, stage / "Layouts")
             build_path = staged_build
+        init_library = to_format4_init_archive(candidate / plan["init"]["library"], stage) if plan.get("init") else None
         for p in plan["plugins"]:
             # A fresh process for each, with a time limit; the runner (or your machine) bounds its memory.
             command = [args.plugin_check, str(build_path), p["id"], "synth" if p["kind"] == "synth" else "effect"]
-            if plan.get("init"):  # an instrument that needs content: the init library's Sound makes its part
-                command += ["--library", str(candidate / plan["init"]["library"]), "--sound", plan["init"]["sound"]]
+            if init_library is not None:  # an instrument that needs content: the init library's Sound makes its part
+                command += ["--library", str(init_library), "--sound", plan["init"]["sound"]]
             run = subprocess.run(command, capture_output=True, text=True, timeout=PLUGIN_CHECK_SECONDS)
             print(run.stdout + run.stderr)
             noted = "a note effect:" in run.stdout
@@ -1756,6 +1757,80 @@ def upgrade_init_sound_v8(olib, dest):
     return out
 
 
+def to_format4_init_archive(olib, dest):
+    """Repacks a format 3 init library archive (`oscairn.library` v3) into a temporary unsigned
+    format 4 archive (`oscairn.package` v4, RFC 0050) under `dest` so the Rust `oscairn-plugin-check`
+    can install it via `--library`. Returns `olib` unchanged if it is not a format 3 archive."""
+    olib = Path(olib)
+    try:
+        with zipfile.ZipFile(olib) as z:
+            if "library.json" not in z.namelist():
+                return olib
+            manifest = json.loads(z.read("library.json"))
+            if not isinstance(manifest, dict) or manifest.get("format") != "oscairn.library" or manifest.get("version") != 3:
+                return olib
+            files = sorted(
+                (info.filename, z.read(info))
+                for info in z.infolist()
+                if not info.is_dir() and info.filename not in ("library.json", "library.sig")
+            )
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return olib
+    if not files:
+        return olib
+    compact = lambda d: (json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    blobs = {}
+    part_files = []
+    installed = 0
+    for path, body in files:
+        digest = hashlib.sha256(body).hexdigest()
+        blobs[digest] = body
+        size = len(body)
+        installed += size
+        part_files.append({"path": path, "sha256": digest, "size": size})
+    listing_bytes = compact({"format": "oscairn.part", "version": 1, "files": part_files})
+    listing_sha = hashlib.sha256(listing_bytes).hexdigest()
+    blobs[listing_sha] = listing_bytes
+    lib_id = manifest.get("id") or "org.oscairn.init"
+    lib_name = (manifest.get("name") or lib_id)[:128]
+    lib_version = "0.0.0"
+    items = []
+    for item in manifest.get("items", []):
+        if isinstance(item, dict) and isinstance(item.get("kind"), str) and isinstance(item.get("id"), str) and isinstance(item.get("path"), str):
+            entry = {"kind": item["kind"], "id": item["id"], "name": item.get("name") or item["id"], "path": item["path"].rstrip("/")}
+            if isinstance(item.get("signatures"), list):
+                entry["signatures"] = item["signatures"]
+            items.append(entry)
+    v4_manifest = {
+        "format": "oscairn.package",
+        "version": 4,
+        "id": lib_id,
+        "name": lib_name,
+        "release": lib_version,
+        "plugins": [],
+        "parts": [{
+            "kind": "library",
+            "role": "required",
+            "id": lib_id,
+            "version": lib_version,
+            "name": lib_name,
+            "listing": {"sha256": listing_sha, "size": len(listing_bytes)},
+            "installed": installed,
+            "items": items,
+        }],
+    }
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / f"{olib.stem}-v4.olib"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as oz:
+        for name, data in [("library.json", compact(v4_manifest))] + [(f"blobs/{sha[:2]}/{sha}", body) for sha, body in sorted(blobs.items())]:
+            zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_STORED
+            zi.external_attr = 0o644 << 16
+            oz.writestr(zi, data)
+    return out
+
+
 def old_init_library(packages, package_id, version, olib=None, dest=None):
     """The init library this repository publishes for `version` of the package (packages/<id>.init/<version>.json and its
     archive beside it, or the embedded `<id>.init` library part in a format 4 `olib` extracted under `dest`), or None
@@ -1830,6 +1905,8 @@ def state_check(args):
                     continue
                 old = extract_build(olib, inside, temp / f"{p['id']}-{version}")
                 init = old_init_library(packages, plan["id"], package_version, olib=olib, dest=temp / f"init-{package_version}")
+                if init:
+                    init = (to_format4_init_archive(init[0], temp / f"init-{package_version}"), init[1])
                 for state in states:
                     command = [args.plugin_check, str(candidate / build["path"]), p["id"], "synth" if p["kind"] == "synth" else "effect",
                                "--state-from", str(old), version, "--state", str(state)]
