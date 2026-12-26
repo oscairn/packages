@@ -132,12 +132,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cache_dir="$RUNNER_TEMP/release-assets"
+          mkdir -p "$cache_dir"
           while read -r sha; do
             tag="blobs-${sha:0:2}"
-            if ! gh release view "$tag" > /dev/null 2>&1; then
-              gh release create "$tag" --title "$tag" --notes "Package files named by SHA-256 (RFC 0031). Do not edit by hand."
+            safe_tag=${tag//[^A-Za-z0-9._-]/_}
+            cache_file="$cache_dir/$safe_tag.txt"
+            if [ ! -f "$cache_file" ]; then
+              if ! err=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>&1 > "$cache_file"); then
+                rm -f "$cache_file"
+                case "$err" in
+                  *"release not found"*|*"Not Found"*)
+                    gh release create "$tag" --title "$tag" --notes "Package files named by SHA-256 (RFC 0031). Do not edit by hand."
+                    : > "$cache_file"
+                    ;;
+                  *)
+                    echo "$err" >&2
+                    exit 1
+                    ;;
+                esac
+              fi
             fi
-            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx "$sha"; then
+            if grep -qxF "$sha" "$cache_file"; then
               continue
             fi
             # A listing can miss an asset another attempt of this run just uploaded: its name is its
@@ -145,6 +161,7 @@ jobs:
             if ! out=$(gh release upload "$tag" "$RUNNER_TEMP/cache/$sha" 2>&1); then
               case "$out" in *"already exists"*) echo "$sha: already uploaded" ;; *) echo "$out" >&2; exit 1 ;; esac
             fi
+            printf '%s\n' "$sha" >> "$cache_file"
           done < site/blobs.txt
           rm site/blobs.txt
 
@@ -158,27 +175,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cache_dir="$RUNNER_TEMP/release-assets"
+          mkdir -p "$cache_dir"
           while read -r id file; do
             tag="exports-$id"
-            if ! gh release view "$tag" > /dev/null 2>&1; then
-              gh release create "$tag" --title "$tag" --notes "Ready-made archives of $id, one per version and platform, made from the published pieces (RFC 0031). Do not edit by hand."
+            safe_tag=${tag//[^A-Za-z0-9._-]/_}
+            cache_file="$cache_dir/$safe_tag.txt"
+            if [ ! -f "$cache_file" ]; then
+              if ! err=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>&1 > "$cache_file"); then
+                rm -f "$cache_file"
+                case "$err" in
+                  *"release not found"*|*"Not Found"*)
+                    gh release create "$tag" --title "$tag" --notes "Ready-made archives of $id, one per version and platform, made from the published pieces (RFC 0031). Do not edit by hand."
+                    : > "$cache_file"
+                    ;;
+                  *)
+                    echo "$err" >&2
+                    exit 1
+                    ;;
+                esac
+              fi
             fi
-            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$file"; then
+            if grep -qxF "$file" "$cache_file"; then
               continue
             fi
             # The same as the pieces': one already there is kept (it is made from the same pieces).
             if ! out=$(gh release upload "$tag" "$RUNNER_TEMP/exports/$file" 2>&1); then
               case "$out" in *"already exists"*) echo "$file: already uploaded" ;; *) echo "$out" >&2; exit 1 ;; esac
             fi
+            printf '%s\n' "$file" >> "$cache_file"
           done < site/exports.txt
           gh release list --limit 1000 --json tagName --jq '.[].tagName | select(startswith("exports-"))' |
             while read -r tag; do
-              gh release view "$tag" --json assets --jq '.assets[].name' |
-                while read -r file; do
-                  if ! grep -qxF "${tag#exports-} $file" site/exports.txt; then
-                    gh release delete-asset "$tag" "$file" --yes
-                  fi
-                done
+              safe_tag=${tag//[^A-Za-z0-9._-]/_}
+              cache_file="$cache_dir/$safe_tag.txt"
+              if [ ! -f "$cache_file" ]; then
+                gh release view "$tag" --json assets --jq '.assets[].name' > "$cache_file"
+              fi
+              while read -r file; do
+                if ! grep -qxF "${tag#exports-} $file" site/exports.txt; then
+                  gh release delete-asset "$tag" "$file" --yes
+                fi
+              done < "$cache_file"
             done
           rm site/exports.txt
 
