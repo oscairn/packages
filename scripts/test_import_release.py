@@ -502,8 +502,8 @@ def main(tool, plugin_check=None):
         calls.unlink(missing_ok=True)
         result = run(sys.executable, "-I", SCRIPT, "plugin-check", "--candidate", candidate, "--platform", "macos-arm64", "--plugin-check", stub)
         argv = json.loads(calls.read_text().splitlines()[0]) if calls.exists() else []
-        check(result.returncode == 0 and argv[-4:] == ["--library", str(candidate.resolve() / "init" / "init-library.olib"), "--sound", "init"],
-              "plugin-check passes --library and --sound to oscairn-plugin-check: " + json.dumps(argv) + result.stdout + result.stderr)
+        check(result.returncode == 0 and len(argv) >= 4 and argv[-4] == "--library" and argv[-3].endswith("init-library-v4.olib") and argv[-2:] == ["--sound", "init"],
+              "plugin-check converts the format 3 init archive to format 4 and passes --library and --sound to oscairn-plugin-check: " + json.dumps(argv) + result.stdout + result.stderr)
 
         # Signed, recorded as one format 4 package holding the init library part, and checked by build-index.py.
         by_hand_init = temp / "by-hand-init"
