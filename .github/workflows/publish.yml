@@ -21,7 +21,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "31c4f84fad6ed69b76015e869ed516cb50c4ca80" # one commit of it on its main for every job: batch-1225c (patch-jack, dead, led, titleFromModule, hidden, widget fallback array)
+  OSCAIRN_COMMIT: "40b56a21e18691a10f74066ca6d799c85d16f5e9" # one commit of it on its main for every job: batch-1226b (Windows oscairn-plugin-check asset-store fix)
 
 jobs:
   publish:
