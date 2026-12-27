@@ -1,0 +1,46 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.classical-organ",
+  "release": "0.6.0",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's classical pipe organ instrument: modeled and sampled ranks, couplers, wind, swell, tremulants and crescendo.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/classical-organ",
+    "revision": "908e74c4c9e4f3f76e5cbb49f5e8cd5532613cca"
+  },
+  "archive": {
+    "path": "0.6.0.olib",
+    "sha256": "a6bccff2ea053bac947eb0d8109819a87d0368cc1f4ac9c6f3a3d8a969b068d8",
+    "size": 5533131
+  },
+  "stateChecked": {
+    "hostCommit": "9577dab343aee9acda201f2405be46fe732386d8",
+    "plugins": {
+      "org.oscairn.classical-organ": {
+        "opensStateFrom": "0.5.0",
+        "versions": [
+          "0.5.1",
+          "0.5.2"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
