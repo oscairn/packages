@@ -21,7 +21,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "40fa9cdf000c41698924466c28a9762da4bfb84d" # one commit of it on its main for every job: batch-1226c (#951 widget-check dedup + optional names input)
+  OSCAIRN_COMMIT: "9577dab343aee9acda201f2405be46fe732386d8" # one commit of it on its main for every job: batch-1226e (#957 oscairn-plugin-check fix)
 
 jobs:
   publish:
