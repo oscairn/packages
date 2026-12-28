@@ -1,0 +1,26 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.va.roland",
+  "release": "0.1.0",
+  "publisher": "org.oscairn",
+  "summary": "Vintage Roland analog models (JUNO-106, JUPITER-8, JX-8P, SH-101) for Oscairn VA.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [
+    "synth",
+    "va",
+    "roland"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/va",
+    "revision": "3b680fafeccbdde6eb85a45ac5817774436d96cc"
+  },
+  "archive": {
+    "path": "0.1.0.olib",
+    "sha256": "68129261368c7890aa598d57586c575109422f2b9a6d207d5ba8512bda6869c5",
+    "size": 44571
+  },
+  "yanked": null
+}
