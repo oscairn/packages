@@ -1,0 +1,78 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.factory-library",
+  "release": "0.4.6",
+  "publisher": "org.oscairn",
+  "summary": "Starter Sounds, Performances and a Setlist for every official Oscairn instrument, effect and arpeggiator.",
+  "license": "MIT AND CC0-1.0 AND CC-BY-3.0 AND Unlicense",
+  "tags": [
+    "library",
+    "sounds",
+    "performances"
+  ],
+  "channel": "stable",
+  "platforms": [],
+  "source": {
+    "url": "https://github.com/oscairn/factory-library",
+    "revision": "607c083899a1090aef1bbbf4b2f772900235950a"
+  },
+  "dependencies": {
+    "packages": [
+      {
+        "id": "org.oscairn.arpeggiator",
+        "version": "0.4.0"
+      },
+      {
+        "id": "org.oscairn.classical-organ",
+        "version": "0.7.0"
+      },
+      {
+        "id": "org.oscairn.effects",
+        "version": "0.9.0"
+      },
+      {
+        "id": "org.oscairn.ep",
+        "version": "0.5.0"
+      },
+      {
+        "id": "org.oscairn.fm",
+        "version": "0.7.2"
+      },
+      {
+        "id": "org.oscairn.la",
+        "version": "0.1.6"
+      },
+      {
+        "id": "org.oscairn.matriarch",
+        "version": "0.2.3"
+      },
+      {
+        "id": "org.oscairn.organ",
+        "version": "0.3.1"
+      },
+      {
+        "id": "org.oscairn.piano",
+        "version": "0.4.0"
+      },
+      {
+        "id": "org.oscairn.sample-types",
+        "version": "1.0.2"
+      },
+      {
+        "id": "org.oscairn.sampler",
+        "version": "0.15.3"
+      },
+      {
+        "id": "org.oscairn.va",
+        "version": "0.20.2"
+      }
+    ]
+  },
+  "archive": {
+    "path": "0.4.6.olib",
+    "sha256": "e72ae0019b8b42fdc43dcf83662b99f90addfcc695e4313bc8790a036ecd79aa",
+    "size": 46811964
+  },
+  "yanked": null
+}
