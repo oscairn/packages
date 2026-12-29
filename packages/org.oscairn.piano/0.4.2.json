@@ -1,0 +1,52 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.piano",
+  "release": "0.4.2",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's physically modeled acoustic piano: hammers, strings, dampers and soundboard.",
+  "license": "AGPL-3.0-or-later AND MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/piano",
+    "revision": "e13ec43c8a39078ebf9e275fec248e3e4a4781b8"
+  },
+  "archive": {
+    "path": "0.4.2.olib",
+    "sha256": "44e39a6eb9d6798e5a78deadf66f35d4e04bbacbaaa660594e5a5c1abea8fe85",
+    "size": 3847991
+  },
+  "stateChecked": {
+    "hostCommit": "9577dab343aee9acda201f2405be46fe732386d8",
+    "plugins": {
+      "org.oscairn.piano": {
+        "opensStateFrom": "0.1.0",
+        "versions": [
+          "0.1.0",
+          "0.2.0",
+          "0.3.0",
+          "0.3.2",
+          "0.3.3",
+          "0.3.4",
+          "0.4.0",
+          "0.4.1"
+        ],
+        "skipped": [],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
