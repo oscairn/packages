@@ -1,0 +1,58 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.arpeggiator",
+  "release": "0.4.1",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's MIDI arpeggiator (a note effect), with chord-relative phrases, recording and tempo sync.",
+  "license": "MIT",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/arpeggiator",
+    "revision": "b4e28d040ebf9149b37d1bd0ddd52874d7930f85"
+  },
+  "archive": {
+    "path": "0.4.1.olib",
+    "sha256": "6854d180537906e3af014f2cd78b3147b0706ba76265e17e3a7a4cdf81230753",
+    "size": 2418398
+  },
+  "stateChecked": {
+    "hostCommit": "9577dab343aee9acda201f2405be46fe732386d8",
+    "plugins": {
+      "org.oscairn.arpeggiator": {
+        "opensStateFrom": "0.1.3",
+        "versions": [
+          "0.2.3",
+          "0.3.0",
+          "0.3.2",
+          "0.3.3",
+          "0.4.0"
+        ],
+        "skipped": [
+          {
+            "version": "0.2.3",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.3.0",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
