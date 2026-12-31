@@ -10,7 +10,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "9577dab343aee9acda201f2405be46fe732386d8" # one commit of it on its main for every job: batch-1226e (#957 oscairn-plugin-check fix)
+  OSCAIRN_COMMIT: "dfafb48033ef7f2851b6f4a386b4992cffc94bac" # one commit of it on its main for every job: batch-1230b (#1022 oscairn.sound-snapshots/draft-5)
 
 jobs:
   check:
