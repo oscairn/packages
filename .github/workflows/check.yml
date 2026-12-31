@@ -10,7 +10,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "dfafb48033ef7f2851b6f4a386b4992cffc94bac" # one commit of it on its main for every job: batch-1230b (#1022 oscairn.sound-snapshots/draft-5)
+  OSCAIRN_COMMIT: "b06f5d02de501fc549ee5ce8235bb585ebdefdbf" # one commit of it on its main for every job: #1024 draft-5 upgrade port compatibility
 
 jobs:
   check:
