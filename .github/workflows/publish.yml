@@ -21,7 +21,7 @@ permissions:
 
 env:
   OSCAIRN_REPOSITORY: oscairn/oscairn # the Oscairn source repository
-  OSCAIRN_COMMIT: "b06f5d02de501fc549ee5ce8235bb585ebdefdbf" # one commit of it on its main for every job: #1024 draft-5 upgrade port compatibility
+  OSCAIRN_COMMIT: "d2300ae24e92efe28384be3c6e5edd43bbc4b5e6" # one commit of it on its main for every job: #1024 draft-5 upgrade port compatibility
 
 jobs:
   publish:
