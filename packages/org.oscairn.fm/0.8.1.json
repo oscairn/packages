@@ -1,0 +1,79 @@
+{
+  "format": "oscairn.repository-release",
+  "version": 1,
+  "id": "org.oscairn.fm",
+  "release": "0.8.1",
+  "publisher": "org.oscairn",
+  "summary": "Oscairn's eight-operator FM synthesis instrument.",
+  "license": "AGPL-3.0-or-later",
+  "tags": [],
+  "channel": "stable",
+  "platforms": [
+    "linux-arm64",
+    "linux-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "source": {
+    "url": "https://github.com/oscairn/fm",
+    "revision": "2d449b9e1b13da3bc79dc39713c777b5247b7d3b"
+  },
+  "archive": {
+    "path": "0.8.1.olib",
+    "sha256": "377fbbfc41941f7767e1145653f64d571a719194f900cf7a471d91afb5767c30",
+    "size": 4665194
+  },
+  "stateChecked": {
+    "hostCommit": "d2300ae24e92efe28384be3c6e5edd43bbc4b5e6",
+    "plugins": {
+      "org.oscairn.fm": {
+        "opensStateFrom": "0.6.0",
+        "versions": [
+          "0.6.10",
+          "0.6.11",
+          "0.6.12",
+          "0.6.13",
+          "0.6.14",
+          "0.6.16",
+          "0.6.17",
+          "0.7.0",
+          "0.7.1",
+          "0.7.2",
+          "0.7.3",
+          "0.7.4",
+          "0.7.5",
+          "0.8.0"
+        ],
+        "skipped": [
+          {
+            "version": "0.6.10",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.11",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.12",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.13",
+            "reason": "no windows-x86_64 build"
+          },
+          {
+            "version": "0.6.14",
+            "reason": "no windows-x86_64 build"
+          }
+        ],
+        "platforms": [
+          "linux-arm64",
+          "linux-x86_64",
+          "macos-arm64",
+          "windows-x86_64"
+        ]
+      }
+    }
+  },
+  "yanked": null
+}
